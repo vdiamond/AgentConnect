@@ -174,7 +174,37 @@ public sealed class TenantService
     }
 
     /// <summary>
-    /// Reads the caller's page sizes. FR-50.
+    /// Lists tenants that are not deleted, in pages of the platform default. FR-58. REST only.
+    /// </summary>
+    /// <param name="pageSize">The requested page size, when specified.</param>
+    /// <param name="pageSizeSpecified">Whether a page size was sent.</param>
+    /// <param name="continuation">The continuation token, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The page, or an error.</returns>
+    public async Task<OperationResult<TenantPageResult>> ListAsync(int? pageSize, bool pageSizeSpecified, string? continuation, CancellationToken cancellationToken)
+    {
+        var window = PlatformSupport.OpenPage(PageRules.DefaultPageSize, PageRules.DefaultPageSizeMax, pageSize, pageSizeSpecified, continuation, TenantListFingerprint);
+        if (window.Error is not null)
+        {
+            return OperationResult<TenantPageResult>.Fail(window.Error);
+        }
+
+        ResultPage<TenantDocument> page;
+        try
+        {
+            page = await _tenants.ListAsync(window.Value!.PageSize, window.Value.Cursor, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidContinuationException)
+        {
+            return OperationResult<TenantPageResult>.Fail(PlatformError.BadRequest("continuation: invalid token"));
+        }
+
+        var views = page.Items.Select(ToSettings).ToArray();
+        return OperationResult<TenantPageResult>.Ok(new TenantPageResult(views, PlatformSupport.Seal(TenantListFingerprint, window.Value.PageSize, page.Continuation)));
+    }
+
+    /// <summary>
+    /// Reads the caller's tenant. FR-50.
     /// </summary>
     /// <param name="caller">The caller.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -188,7 +218,7 @@ public sealed class TenantService
             return Task.FromResult(OperationResult<TenantSettingsResult>.Fail(error));
         }
 
-        return Task.FromResult(OperationResult<TenantSettingsResult>.Ok(new TenantSettingsResult(caller.Tenant.PageSizeDefault, caller.Tenant.PageSizeMax)));
+        return Task.FromResult(OperationResult<TenantSettingsResult>.Ok(ToSettings(caller.Tenant)));
     }
 
     /// <summary>
@@ -233,10 +263,12 @@ public sealed class TenantService
             Audit(caller.Member.Id, AuditActions.TenantSettingsUpdated, ("tenantId", caller.Tenant.Id));
         }
 
-        return OperationResult<TenantSettingsResult>.Ok(new TenantSettingsResult(nextDefault, nextMax));
+        return OperationResult<TenantSettingsResult>.Ok(ToSettings(caller.Tenant));
     }
 
     #region private
+
+    private const string TenantListFingerprint = "tenants";
 
     private readonly ITenantRepository _tenants;
     private readonly IMemberRepository _members;
@@ -337,6 +369,11 @@ public sealed class TenantService
         }
 
         return OperationResult<StatusResult>.Ok(new StatusResult(status));
+    }
+
+    private static TenantSettingsResult ToSettings(TenantDocument tenant)
+    {
+        return new TenantSettingsResult(tenant.Id, tenant.Name, tenant.Status, tenant.PageSizeDefault, tenant.PageSizeMax, tenant.FirstMemberId);
     }
 
     private void Audit(string actor, string action, params (string Key, string Value)[] targets)

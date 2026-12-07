@@ -74,6 +74,37 @@ public sealed class CoreTests
         Assert.False(ItemIdRules.IsValid("trail%"));
         Assert.True(ItemIdRules.IsValid("task-1"));
         Assert.True(ItemIdRules.IsValid("a+b"));
+        Assert.False(ItemIdRules.IsValid("."));
+        Assert.False(ItemIdRules.IsValid(".."));
+        Assert.True(ItemIdRules.IsValid("..."));
+        Assert.True(ItemIdRules.IsValid(".hidden"));
+        Assert.True(ItemIdRules.IsValid(".x"));
+        Assert.True(ItemIdRules.IsValid("a.b"));
+        Assert.True(ItemIdRules.IsValid("a..b"));
+        Assert.True(ItemIdRules.IsValid("foo..bar"));
+    }
+
+    [Fact]
+    public void DotSegmentRules_RejectsOneOrTwoDotsInAnyPathSegment()
+    {
+        Assert.False(DotSegmentRules.HasDotSegment(null));
+        Assert.False(DotSegmentRules.HasDotSegment(""));
+        Assert.False(DotSegmentRules.HasDotSegment("/.well-known/oauth-protected-resource"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/keep?next=.."));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/..."));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/.x"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/.hidden"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/a.b"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/a..b"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/foo..bar"));
+        Assert.False(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/%2e%2e%2e"));
+
+        foreach (var segment in new[] { ".", "..", "%2e", "%2E", "%2e%2e", "%2E%2E", "%2e%2E", "%2E%2e", ".%2e", "%2e.", ".%2E", "%2E." })
+        {
+            Assert.True(DotSegmentRules.HasDotSegment("/workspaces/a/lists/b/items/" + segment));
+            Assert.True(DotSegmentRules.HasDotSegment("/workspaces/" + segment + "/lists/b"));
+            Assert.True(DotSegmentRules.HasDotSegment("/workspaces/a/lists/" + segment));
+        }
     }
 
     [Theory]

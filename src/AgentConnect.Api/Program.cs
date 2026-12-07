@@ -15,8 +15,19 @@ public partial class Program
         var builder = WebApplication.CreateBuilder(args);
         builder.Services.AddAgentConnect(builder.Configuration, builder.Environment);
         var app = builder.Build();
+        UseRestPipeline(app);
+        await app.RunAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds the REST middleware and endpoints. Dot-segment rejection runs before authentication and routing.
+    /// </summary>
+    /// <param name="app">The application.</param>
+    public static void UseRestPipeline(WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<DotSegmentMiddleware>();
         app.UseMiddleware<CallerMiddleware>();
         ApiEndpoints.Map(app);
-        await app.RunAsync().ConfigureAwait(false);
     }
 }
