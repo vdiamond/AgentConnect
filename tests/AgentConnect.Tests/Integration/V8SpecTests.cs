@@ -303,7 +303,7 @@ public sealed class V8SpecTests
         SameKeys(created.Body, "id", "name", "status", "pageSizeDefault", "pageSizeMax", "firstMemberId", "token", "emailSent");
         var settings = await _session.SendAsync(HttpMethod.Get, "/tenant", null, owner.Token);
         Assert.Equal(200, settings.Status);
-        SameKeys(settings.Body, "pageSizeDefault", "pageSizeMax");
+        SameKeys(settings.Body, "id", "name", "status", "pageSizeDefault", "pageSizeMax", "firstMemberId");
         var member = await _session.SendAsync(HttpMethod.Post, "/members", new { email = "shape-" + Guid.NewGuid().ToString("N")[..8] + "@example.com" }, owner.Token);
         SameKeys(member.Body, "id", "email", "isTenantOwner", "invitationSent", "token");
         var flagged = await _session.SendAsync(HttpMethod.Put, "/members/" + Uri.EscapeDataString(Json(member.Body).GetProperty("email").GetString()!) + "/tenant-owner", new { isTenantOwner = true }, owner.Token);

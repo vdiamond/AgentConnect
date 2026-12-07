@@ -14,10 +14,19 @@ namespace AgentConnect;
 /// <param name="EmailSent">Whether the invitation email was sent.</param>
 public sealed record TenantCreatedResult(string Id, string Name, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId, string Token, bool EmailSent);
 
-/// <summary>Tenant page sizes.</summary>
+/// <summary>A tenant's stored information. <c>token</c> and <c>emailSent</c> are not included. FR-50, FR-58.</summary>
+/// <param name="Id">The tenant id.</param>
+/// <param name="Name">The tenant name.</param>
+/// <param name="Status">The status.</param>
 /// <param name="PageSizeDefault">The default page size.</param>
 /// <param name="PageSizeMax">The maximum page size.</param>
-public sealed record TenantSettingsResult(int PageSizeDefault, int PageSizeMax);
+/// <param name="FirstMemberId">The first member id.</param>
+public sealed record TenantSettingsResult(string Id, string Name, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId);
+
+/// <summary>One page of tenants. FR-58.</summary>
+/// <param name="Tenants">The tenants that are not deleted.</param>
+/// <param name="Continuation">The continuation token, or null on the last page.</param>
+public sealed record TenantPageResult(IReadOnlyList<TenantSettingsResult> Tenants, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation);
 
 /// <summary>A call whose only extra result is whether email was sent.</summary>
 /// <param name="EmailSent">Whether the email was sent.</param>

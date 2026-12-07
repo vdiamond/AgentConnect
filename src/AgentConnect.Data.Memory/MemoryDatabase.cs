@@ -123,6 +123,19 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     }
 
     /// <inheritdoc />
+    public Task<ResultPage<TenantDocument>> ListAsync(int pageSize, string? cursor, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var ordered = _tenants.Values.Where(tenant => tenant.DeletedAt is null)
+                .OrderBy(tenant => tenant.Created)
+                .ThenBy(tenant => tenant.Id, StringComparer.Ordinal)
+                .ToList();
+            return Task.FromResult(Page(ordered, pageSize, cursor, tenant => (tenant.Created.UtcTicks, tenant.Id), Clone));
+        }
+    }
+
+    /// <inheritdoc />
     public Task<MemberDocument?> GetAsync(string tenantId, string memberId, CancellationToken cancellationToken)
     {
         lock (_gate)

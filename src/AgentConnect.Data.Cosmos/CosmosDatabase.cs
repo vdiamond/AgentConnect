@@ -136,6 +136,13 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     }
 
     /// <inheritdoc />
+    public Task<ResultPage<TenantDocument>> ListAsync(int pageSize, string? cursor, CancellationToken cancellationToken)
+    {
+        var query = new QueryDefinition("SELECT * FROM c WHERE (NOT IS_DEFINED(c.deletedAt) OR IS_NULL(c.deletedAt)) ORDER BY c.created ASC, c.id ASC");
+        return QueryAsync<TenantDocument>(Tenants, query, null, pageSize, cursor, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public Task<MemberDocument?> GetAsync(string tenantId, string memberId, CancellationToken cancellationToken)
     {
         return ReadAsync<MemberDocument>(Members, memberId, new PartitionKey(tenantId), cancellationToken);
@@ -417,7 +424,8 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
         }
 
         var database = await _client.CreateDatabaseIfNotExistsAsync(_options.Database, cancellationToken: cancellationToken).ConfigureAwait(false);
-        await CreateContainerAsync(database.Database, _options.TenantContainer, ["/id"], [], null, cancellationToken).ConfigureAwait(false);
+        await CreateContainerAsync(database.Database, _options.TenantContainer, ["/id"], ["/created", "/id"], null, cancellationToken).ConfigureAwait(false);
+        await AddCompositeAsync(database.Database, _options.TenantContainer, ["/created", "/id"], cancellationToken).ConfigureAwait(false);
         await CreateContainerAsync(database.Database, _options.MemberContainer, ["/tenantId"], ["/created", "/id"], "/emailLower", cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.MemberContainer, ["/emailLower", "/id"], cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.MemberContainer, ["/isTenantOwner", "/id"], cancellationToken).ConfigureAwait(false);
@@ -649,15 +657,18 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
         return ReferenceEquals(mapped, exception) ? exception : mapped;
     }
 
-    private static async Task<ResultPage<T>> QueryAsync<T>(Container container, QueryDefinition query, PartitionKey key, int pageSize, string? cursor, CancellationToken cancellationToken)
+    private static async Task<ResultPage<T>> QueryAsync<T>(Container container, QueryDefinition query, PartitionKey? key, int pageSize, string? cursor, CancellationToken cancellationToken)
     {
         try
         {
             var options = new QueryRequestOptions
             {
-                PartitionKey = key,
                 MaxItemCount = pageSize,
             };
+            if (key is PartitionKey partition)
+            {
+                options.PartitionKey = partition;
+            }
             using var iterator = container.GetItemQueryIterator<T>(query, cursor, options);
             if (!iterator.HasMoreResults)
             {

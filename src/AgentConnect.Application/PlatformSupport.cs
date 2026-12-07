@@ -31,6 +31,22 @@ public static class PlatformSupport
     /// <returns>The size and cursor, or an error.</returns>
     public static OperationResult<PageWindow> OpenPage(TenantDocument tenant, int? requested, bool specified, string? continuation, string fingerprint)
     {
+        ArgumentNullException.ThrowIfNull(tenant);
+        return OpenPage(tenant.PageSizeDefault, tenant.PageSizeMax, requested, specified, continuation, fingerprint);
+    }
+
+    /// <summary>
+    /// Resolves the page size and store cursor for a list call that has no tenant. FR-58 uses the platform defaults.
+    /// </summary>
+    /// <param name="pageSizeDefault">The default page size.</param>
+    /// <param name="pageSizeMax">The maximum page size.</param>
+    /// <param name="requested">The requested size, when specified.</param>
+    /// <param name="specified">Whether the caller sent a page size.</param>
+    /// <param name="continuation">The continuation token, or null.</param>
+    /// <param name="fingerprint">The query fingerprint.</param>
+    /// <returns>The size and cursor, or an error.</returns>
+    public static OperationResult<PageWindow> OpenPage(int pageSizeDefault, int pageSizeMax, int? requested, bool specified, string? continuation, string fingerprint)
+    {
         if (specified && (requested is null || requested < 1))
         {
             return OperationResult<PageWindow>.Fail(PlatformError.BadRequest("pageSize: must be a whole number of at least 1"));
@@ -47,8 +63,8 @@ public static class PlatformSupport
         }
 
         var chosen = !specified || requested is null
-            ? Math.Min(tenant.PageSizeDefault, tenant.PageSizeMax)
-            : Math.Min(requested.Value, tenant.PageSizeMax);
+            ? Math.Min(pageSizeDefault, pageSizeMax)
+            : Math.Min(requested.Value, pageSizeMax);
         return OperationResult<PageWindow>.Ok(new PageWindow(chosen, null));
     }
 

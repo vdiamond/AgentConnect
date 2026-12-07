@@ -173,6 +173,13 @@ public interface ITenantRepository
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     Task DeleteAsync(string id, CancellationToken cancellationToken);
+
+    /// <summary>Lists tenants that are not deleted, ordered by <c>created</c> then <c>id</c>. FR-58.</summary>
+    /// <param name="pageSize">The page size.</param>
+    /// <param name="cursor">The store cursor, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The page.</returns>
+    Task<ResultPage<TenantDocument>> ListAsync(int pageSize, string? cursor, CancellationToken cancellationToken);
 }
 
 /// <summary>

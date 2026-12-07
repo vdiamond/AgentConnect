@@ -16,6 +16,7 @@ public static class ApiEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
         app.MapPost("/tenants", CreateTenantAsync);
+        app.MapGet("/tenants", ListTenantsAsync);
         app.MapPost("/tenants/{id}/send-invitation", SendFirstInvitationAsync);
         app.MapPost("/tenants/{id}/suspend", SuspendAsync);
         app.MapPost("/tenants/{id}/resume", ResumeAsync);
@@ -80,6 +81,17 @@ public static class ApiEndpoints
 
         var result = await tenants.CreateAsync(name, email, http.RequestAborted).ConfigureAwait(false);
         await WriteAsync(http, result).ConfigureAwait(false);
+    }
+
+    private static async Task ListTenantsAsync(HttpContext http, TenantService tenants, IOptions<AgentConnectOptions> options)
+    {
+        if (!await AdminAsync(http, options.Value).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var (size, specified) = PageSize(http);
+        await WriteAsync(http, await tenants.ListAsync(size, specified, Continuation(http), http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async Task SendFirstInvitationAsync(HttpContext http, string id, TenantService tenants, IOptions<AgentConnectOptions> options)

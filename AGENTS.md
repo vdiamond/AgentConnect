@@ -4,7 +4,7 @@ Development happens only through Victor and Cursor agents.
 
 ## What this repo is
 
-AgentConnect is a multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. The code on `main` implements AgentConnect specification v9.
+AgentConnect is a multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. The code on `main` implements AgentConnect specification v10.
 
 ## Build, run, and test
 
@@ -75,7 +75,7 @@ Top level: `src/`, `tests/`, `external/`, `docs/`, `AgentConnect.slnx`, `global.
 - `src/AgentConnect.Mcp` — MCP Streamable HTTP server, stateless, at `/mcp`
 - `src/AgentConnect.DeletionJob` — one run of background deletion
 - `external/EasyJsonSchema` — git submodule
-- `tests/AgentConnect.Tests` — xUnit unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-101`)
+- `tests/AgentConnect.Tests` — xUnit unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-105`)
 - `docs/deploy/containers.md` — container image notes for the three hosts
 
 ## Dependencies on other vdiamond repos

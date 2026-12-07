@@ -140,7 +140,7 @@ public static class ItemIdRules
     /// <returns><see langword="true"/> when the id is allowed.</returns>
     public static bool IsValid(string? itemId)
     {
-        if (string.IsNullOrWhiteSpace(itemId) || itemId.Length > 255 || ContainsForbidden(itemId))
+        if (string.IsNullOrWhiteSpace(itemId) || itemId.Length > 255 || itemId is "." or ".." || ContainsForbidden(itemId))
         {
             return false;
         }
@@ -171,6 +171,89 @@ public static class ItemIdRules
         }
 
         return false;
+    }
+
+    #endregion
+}
+
+/// <summary>
+/// Raw request-target checks for FR-45. A path segment that is <c>.</c> or <c>..</c> is rejected before routing.
+/// </summary>
+public static class DotSegmentRules
+{
+    /// <summary>
+    /// Reports whether <paramref name="rawTarget"/> has a path segment that is <c>.</c> or <c>..</c>.
+    /// Each dot may be literal or percent-encoded as <c>%2e</c> or <c>%2E</c>, including a mix of the two.
+    /// </summary>
+    /// <param name="rawTarget">The raw request target, including the query string when present.</param>
+    /// <returns><see langword="true"/> when any path segment is one or two dots.</returns>
+    public static bool HasDotSegment(string? rawTarget)
+    {
+        if (string.IsNullOrEmpty(rawTarget))
+        {
+            return false;
+        }
+
+        var path = rawTarget;
+        var query = path.IndexOf('?');
+        if (query >= 0)
+        {
+            path = path[..query];
+        }
+
+        var hash = path.IndexOf('#');
+        if (hash >= 0)
+        {
+            path = path[..hash];
+        }
+
+        var start = 0;
+        for (var index = 0; index <= path.Length; index++)
+        {
+            if (index != path.Length && path[index] != '/')
+            {
+                continue;
+            }
+
+            if (IsDotSegment(path.AsSpan(start, index - start)))
+            {
+                return true;
+            }
+
+            start = index + 1;
+        }
+
+        return false;
+    }
+
+    #region private
+
+    private static bool IsDotSegment(ReadOnlySpan<char> segment)
+    {
+        var dots = 0;
+        for (var index = 0; index < segment.Length;)
+        {
+            if (segment[index] == '.')
+            {
+                dots++;
+                index++;
+                continue;
+            }
+
+            if (index + 2 < segment.Length
+                && segment[index] == '%'
+                && segment[index + 1] == '2'
+                && segment[index + 2] is 'e' or 'E')
+            {
+                dots++;
+                index += 3;
+                continue;
+            }
+
+            return false;
+        }
+
+        return dots is 1 or 2;
     }
 
     #endregion
