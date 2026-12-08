@@ -228,9 +228,10 @@ public static class DotSegmentRules
 
     /// <summary>
     /// Reports whether <paramref name="target"/> is a parent path left when a trailing dot segment is removed.
-    /// Ingress that applies RFC 3986 dot-segment removal rewrites <c>.../items/..</c> and <c>.../items/.</c> into these
-    /// trailing-slash shapes before the app sees them. Rejecting the shapes stops that request from landing on the
-    /// parent List, Workspace, or Tenant. A trailing slash on an Item, a schema, or a collection is a different shape.
+    /// Ingress that applies RFC 3986 dot-segment removal rewrites a path such as <c>.../items/..</c> or
+    /// <c>/members/{email}/token/..</c> into a trailing slash right after a Tenant id, Workspace id, List id,
+    /// Member email, or the literal <c>items</c>. Rejecting those shapes stops the request from landing on the
+    /// parent resource. A trailing slash on an Item, a schema, a literal sub-path, or a collection is a different shape.
     /// Literal segments match without regard to case, because routing does too. An absolute-form target uses its path.
     /// Percent-encoding is left as written here; <c>%2F</c> is not a separator. The caller also checks the decoded request path.
     /// </summary>
@@ -277,12 +278,15 @@ public static class DotSegmentRules
 
         if (count == 2)
         {
-            return EqualsSegment(path, segments[0], "workspaces") || EqualsSegment(path, segments[0], "tenants");
+            return EqualsSegment(path, segments[0], "workspaces")
+                || EqualsSegment(path, segments[0], "tenants")
+                || EqualsSegment(path, segments[0], "members");
         }
 
         if (count == 4)
         {
-            return EqualsSegment(path, segments[0], "workspaces") && EqualsSegment(path, segments[2], "lists");
+            return EqualsSegment(path, segments[0], "workspaces")
+                && (EqualsSegment(path, segments[2], "lists") || EqualsSegment(path, segments[2], "members"));
         }
 
         if (count == 5)

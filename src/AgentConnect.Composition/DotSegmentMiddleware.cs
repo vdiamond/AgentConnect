@@ -10,7 +10,8 @@ namespace AgentConnect;
 /// would let the host normalize it into a different route. It also rejects the trailing-slash parent paths that
 /// remain when an upstream proxy removes that dot segment before the request arrives. That second check looks at
 /// the raw target, including the path of an absolute-form target, and at the decoded request path, and rejects
-/// when either one matches. Literal segments match without regard to case, because routing does too.
+/// when either one matches. A match is a trailing slash right after a Tenant id, Workspace id, List id, or Member
+/// email, or right after the literal <c>items</c>. Literal segments match without regard to case, because routing does too.
 /// </summary>
 public sealed class DotSegmentMiddleware
 {

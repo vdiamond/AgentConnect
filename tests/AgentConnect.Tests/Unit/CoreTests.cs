@@ -121,6 +121,18 @@ public sealed class CoreTests
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/tenants/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/token/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/send-invitation/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/tenant-owner/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/token/regenerate/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/token/send/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/ann@example.com"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/ann@example.com/token/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members//ann@example.com/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com//"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/%6Dembers/ann@example.com/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/%6Dembers/ann@example.com/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces//a"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a//lists/b"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b//"));
@@ -148,6 +160,18 @@ public sealed class CoreTests
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/"));
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/tenants/t/"));
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/tenants/t/?x=1"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/members/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/MEMBERS/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/Members/ann@example.com/?x=1"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/members/a%2Fb@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("http://host/members/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("http://127.0.0.1:5080/members/ann@example.com/?x=1"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("https://example.com:443/MEMBERS/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/MEMBERS/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/Workspaces/a/members/Ann@Example.com/?role=Write"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("https://example.com:443/workspaces/a/members/ann@example.com/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("http://127.0.0.1:5080/workspaces/a/MEMBERS/ann@example.com/?x=1"));
     }
 
     [Theory]

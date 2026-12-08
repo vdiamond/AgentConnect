@@ -182,6 +182,7 @@ public sealed class V11SpecTests
 
     [Fact]
     [Trait("Bug", "dot-segment-ingress")]
+    [Trait("T", "T-104")]
     public async Task CollapsedDotPaths_DoNotReachAnotherResource()
     {
         var database = new MemoryDatabase();
@@ -261,8 +262,16 @@ public sealed class V11SpecTests
                 await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/Items/?shape=full", token, null, () => reads);
                 await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/%69tems/", token, null, () => reads);
                 await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/%69tems/?shape=full", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Delete, "/%77orkspaces/" + workspace + "/", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Delete, "/%74enants/" + tenantId + "/", token, PlatformFixture.AdminKey, () => reads);
                 var absolute = await SendAbsoluteFormAsync(client.BaseAddress!, HttpMethod.Delete, "/workspaces/" + workspace + "/lists/" + list + "/", null, token, null);
-                Assert.True(absolute.Status == 400 && Error(absolute.Body) == "itemId: invalid", "absolute-form -> " + absolute.Status + " " + absolute.Body);
+                Assert.True(absolute.Status == 400 && Error(absolute.Body) == "itemId: invalid", "absolute-form list -> " + absolute.Status + " " + absolute.Body);
+                var absoluteWorkspace = await SendAbsoluteFormAsync(client.BaseAddress!, HttpMethod.Delete, "/workspaces/" + workspace + "/", null, token, null);
+                Assert.True(absoluteWorkspace.Status == 400 && Error(absoluteWorkspace.Body) == "itemId: invalid", "absolute-form workspace -> " + absoluteWorkspace.Status + " " + absoluteWorkspace.Body);
+                var absoluteItems = await SendAbsoluteFormAsync(client.BaseAddress!, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items/", null, token, null);
+                Assert.True(absoluteItems.Status == 400 && Error(absoluteItems.Body) == "itemId: invalid", "absolute-form items -> " + absoluteItems.Status + " " + absoluteItems.Body);
+                var absoluteTenant = await SendAbsoluteFormAsync(client.BaseAddress!, HttpMethod.Delete, "/tenants/" + tenantId + "/", null, token, PlatformFixture.AdminKey);
+                Assert.True(absoluteTenant.Status == 400 && Error(absoluteTenant.Body) == "itemId: invalid", "absolute-form tenant -> " + absoluteTenant.Status + " " + absoluteTenant.Body);
                 Assert.Equal(0, reads);
             }
             finally
