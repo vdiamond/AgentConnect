@@ -8,7 +8,9 @@ namespace AgentConnect;
 /// Rejects a request whose raw target has a <c>.</c> or <c>..</c> path segment before routing. FR-45.
 /// The check reads <see cref="IHttpRequestFeature.RawTarget"/>, which still has the segment after percent-decoding
 /// would let the host normalize it into a different route. It also rejects the trailing-slash parent paths that
-/// remain when an upstream proxy removes that dot segment before the request arrives.
+/// remain when an upstream proxy removes that dot segment before the request arrives. That second check looks at
+/// the raw target, including the path of an absolute-form target, and at the decoded request path, and rejects
+/// when either one matches. Literal segments match without regard to case, because routing does too.
 /// </summary>
 public sealed class DotSegmentMiddleware
 {
@@ -38,8 +40,7 @@ public sealed class DotSegmentMiddleware
             return;
         }
 
-        var path = string.IsNullOrEmpty(rawTarget) ? context.Request.Path.Value : rawTarget;
-        if (DotSegmentRules.IsCollapsedParentPath(path))
+        if (DotSegmentRules.IsCollapsedParentPath(rawTarget) || DotSegmentRules.IsCollapsedParentPath(context.Request.Path.Value))
         {
             await WriteAsync(context).ConfigureAwait(false);
             return;

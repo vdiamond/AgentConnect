@@ -231,8 +231,10 @@ public static class DotSegmentRules
     /// Ingress that applies RFC 3986 dot-segment removal rewrites <c>.../items/..</c> and <c>.../items/.</c> into these
     /// trailing-slash shapes before the app sees them. Rejecting the shapes stops that request from landing on the
     /// parent List, Workspace, or Tenant. A trailing slash on an Item, a schema, or a collection is a different shape.
+    /// Literal segments match without regard to case, because routing does too. An absolute-form target uses its path.
+    /// Percent-encoding is left as written here; <c>%2F</c> is not a separator. The caller also checks the decoded request path.
     /// </summary>
-    /// <param name="target">The raw request target when the server has one, otherwise the request path. The query string is ignored.</param>
+    /// <param name="target">A raw request target, including absolute-form, or the decoded request path. The query string is ignored.</param>
     /// <returns><see langword="true"/> when the path is one of the collapsed parent shapes.</returns>
     public static bool IsCollapsedParentPath(string? target)
     {
@@ -241,19 +243,7 @@ public static class DotSegmentRules
             return false;
         }
 
-        var path = target.AsSpan();
-        var query = path.IndexOf('?');
-        if (query >= 0)
-        {
-            path = path[..query];
-        }
-
-        var hash = path.IndexOf('#');
-        if (hash >= 0)
-        {
-            path = path[..hash];
-        }
-
+        var path = PathOf(target);
         if (path.Length < 2 || path[0] != '/' || path[^1] != '/')
         {
             return false;
@@ -337,7 +327,42 @@ public static class DotSegmentRules
 
     private static bool EqualsSegment(ReadOnlySpan<char> path, (int Start, int Length) segment, string literal)
     {
-        return path.Slice(segment.Start, segment.Length).Equals(literal, StringComparison.Ordinal);
+        return path.Slice(segment.Start, segment.Length).Equals(literal, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ReadOnlySpan<char> PathOf(string target)
+    {
+        var path = target.AsSpan();
+        var end = path.Length;
+        var query = path.IndexOf('?');
+        if (query >= 0)
+        {
+            end = query;
+        }
+
+        var hash = path.IndexOf('#');
+        if (hash >= 0 && hash < end)
+        {
+            end = hash;
+        }
+
+        path = path[..end];
+        if (path.Length > 0 && path[0] != '/')
+        {
+            var scheme = path.IndexOf("://".AsSpan(), StringComparison.Ordinal);
+            if (scheme >= 0)
+            {
+                var pathStart = path[(scheme + 3)..].IndexOf('/');
+                if (pathStart < 0)
+                {
+                    return default;
+                }
+
+                path = path[(scheme + 3 + pathStart)..];
+            }
+        }
+
+        return path;
     }
 
     #endregion

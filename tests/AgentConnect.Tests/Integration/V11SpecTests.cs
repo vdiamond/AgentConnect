@@ -1,7 +1,9 @@
 extern alias ApiHost;
 
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -240,6 +242,27 @@ public sealed class V11SpecTests
                     }
                 }
 
+                foreach (var path in new[]
+                {
+                    "/Workspaces/" + workspace + "/lists/" + list + "/",
+                    "/workspaces/" + workspace + "/LISTS/" + list + "/",
+                    "/workspaces/" + workspace + "/Lists/" + list + "/",
+                    "/workspaces/" + workspace + "/%6Cists/" + list + "/",
+                    "/%77orkspaces/" + workspace + "/lists/" + list + "/",
+                    "/Workspaces/" + workspace + "/",
+                })
+                {
+                    await AssertRejectedAsync(client, HttpMethod.Delete, path, token, null, () => reads);
+                }
+
+                await AssertRejectedAsync(client, HttpMethod.Delete, "/Tenants/" + tenantId + "/", token, PlatformFixture.AdminKey, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Patch, "/Workspaces/" + workspace + "/lists/" + list + "/", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/Items/", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/Items/?shape=full", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/%69tems/", token, null, () => reads);
+                await AssertRejectedAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/%69tems/?shape=full", token, null, () => reads);
+                var absolute = await SendAbsoluteFormAsync(client.BaseAddress!, HttpMethod.Delete, "/workspaces/" + workspace + "/lists/" + list + "/", null, token, null);
+                Assert.True(absolute.Status == 400 && Error(absolute.Body) == "itemId: invalid", "absolute-form -> " + absolute.Status + " " + absolute.Body);
                 Assert.Equal(0, reads);
             }
             finally
@@ -548,6 +571,104 @@ public sealed class V11SpecTests
 
         using var response = await client.SendAsync(request);
         return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static async Task<(int Status, string Body)> SendAbsoluteFormAsync(Uri baseUri, HttpMethod method, string path, string? json, string? token, string? admin)
+    {
+        var host = baseUri.Authority;
+        var target = baseUri.GetLeftPart(UriPartial.Authority) + path;
+        var builder = new StringBuilder();
+        builder.Append(method.Method).Append(' ').Append(target).Append(" HTTP/1.1\r\n");
+        builder.Append("Host: ").Append(host).Append("\r\n");
+        if (token is not null)
+        {
+            builder.Append("Authorization: Bearer ").Append(token).Append("\r\n");
+        }
+
+        if (admin is not null)
+        {
+            builder.Append("X-Admin-Key: ").Append(admin).Append("\r\n");
+        }
+
+        if (json is not null)
+        {
+            builder.Append("Content-Type: application/json\r\n");
+            builder.Append("Content-Length: ").Append(Encoding.UTF8.GetByteCount(json).ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        }
+
+        builder.Append("Connection: close\r\n\r\n");
+        if (json is not null)
+        {
+            builder.Append(json);
+        }
+
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(baseUri.Host, baseUri.Port);
+        await using var stream = tcp.GetStream();
+        var payload = Encoding.UTF8.GetBytes(builder.ToString());
+        await stream.WriteAsync(payload);
+        using var memory = new MemoryStream();
+        var buffer = new byte[1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer);
+            if (read == 0)
+            {
+                break;
+            }
+
+            memory.Write(buffer, 0, read);
+        }
+
+        var response = Encoding.UTF8.GetString(memory.ToArray());
+        var headerEnd = response.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (headerEnd < 0)
+        {
+            throw new InvalidOperationException("The response has no header end.");
+        }
+
+        var header = response[..headerEnd];
+        var body = response[(headerEnd + 4)..];
+        var status = int.Parse(header.Split("\r\n", 2)[0].Split(' ')[1], CultureInfo.InvariantCulture);
+        if (header.Contains("Transfer-Encoding: chunked", StringComparison.OrdinalIgnoreCase))
+        {
+            body = ReadChunks(body);
+        }
+
+        return (status, body);
+    }
+
+    private static string ReadChunks(string body)
+    {
+        var result = new StringBuilder();
+        var rest = body;
+        while (rest.Length > 0)
+        {
+            var lineEnd = rest.IndexOf("\r\n", StringComparison.Ordinal);
+            if (lineEnd < 0)
+            {
+                break;
+            }
+
+            var sizeText = rest[..lineEnd];
+            var semi = sizeText.IndexOf(';');
+            if (semi >= 0)
+            {
+                sizeText = sizeText[..semi];
+            }
+
+            var size = int.Parse(sizeText, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            if (size == 0)
+            {
+                break;
+            }
+
+            var dataStart = lineEnd + 2;
+            result.Append(rest.AsSpan(dataStart, size));
+            rest = rest[(dataStart + size + 2)..];
+        }
+
+        return result.ToString();
     }
 
     private static void AssertListView(JsonElement body, bool description)

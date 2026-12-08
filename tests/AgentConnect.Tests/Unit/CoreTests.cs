@@ -124,10 +124,22 @@ public sealed class CoreTests
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces//a"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a//lists/b"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b//"));
-        Assert.False(DotSegmentRules.IsCollapsedParentPath("/Workspaces/a/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/../"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/%6Cists/b/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/%77orkspaces/a/lists/b/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("http://host/workspaces/a/lists/b"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("http://host/workspaces/a/lists/b/items/keep/"));
 
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/Workspaces/a/lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/LISTS/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/Lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/Workspaces/a/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/TENANTS/t/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/ITEMS/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("http://host/workspaces/a/lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("http://127.0.0.1:5080/workspaces/a/lists/b/?shape=full"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("https://example.com:443/Tenants/t/"));
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/?shape=full"));
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/lists/b/"));
         Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b%2F/"));
