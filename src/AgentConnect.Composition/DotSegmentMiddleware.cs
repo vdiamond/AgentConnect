@@ -7,7 +7,8 @@ namespace AgentConnect;
 /// <summary>
 /// Rejects a request whose raw target has a <c>.</c> or <c>..</c> path segment before routing. FR-45.
 /// The check reads <see cref="IHttpRequestFeature.RawTarget"/>, which still has the segment after percent-decoding
-/// would let the host normalize it into a different route.
+/// would let the host normalize it into a different route. It also rejects the trailing-slash parent paths that
+/// remain when an upstream proxy removes that dot segment before the request arrives.
 /// </summary>
 public sealed class DotSegmentMiddleware
 {
@@ -22,7 +23,8 @@ public sealed class DotSegmentMiddleware
     }
 
     /// <summary>
-    /// Answers 400 <c>itemId: invalid</c> when any path segment is <c>.</c> or <c>..</c>, and does not call the rest of the pipeline.
+    /// Answers 400 <c>itemId: invalid</c> when any path segment is <c>.</c> or <c>..</c>, or when the path is a
+    /// collapsed parent of such a segment, and does not call the rest of the pipeline.
     /// </summary>
     /// <param name="context">The HTTP context.</param>
     /// <returns>A task.</returns>
@@ -31,6 +33,13 @@ public sealed class DotSegmentMiddleware
         ArgumentNullException.ThrowIfNull(context);
         var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
         if (DotSegmentRules.HasDotSegment(rawTarget))
+        {
+            await WriteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        var path = string.IsNullOrEmpty(rawTarget) ? context.Request.Path.Value : rawTarget;
+        if (DotSegmentRules.IsCollapsedParentPath(path))
         {
             await WriteAsync(context).ConfigureAwait(false);
             return;

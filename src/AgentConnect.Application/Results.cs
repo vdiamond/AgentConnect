@@ -96,11 +96,11 @@ public sealed record WorkspaceUpdatedResult(string Id, string Name, [property: J
     /// <param name="Description">The description, if set.</param>
 public sealed record ListView(string Id, string Name, int SchemaVersion, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description);
 
-/// <summary>One page of lists.</summary>
+/// <summary>One page of lists. Each entry includes the current schema. FR-24.</summary>
 /// <param name="Lists">The lists.</param>
 /// <param name="Continuation">The continuation token, or null.</param>
 /// <param name="RowStart">The 1-based row of the first entry. MCP only.</param>
-public sealed record ListPageResult(IReadOnlyList<ListView> Lists, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation, [property: JsonIgnore] int RowStart = 1);
+public sealed record ListPageResult(IReadOnlyList<ListDetail> Lists, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation, [property: JsonIgnore] int RowStart = 1);
 
 /// <summary>A list schema.</summary>
 /// <param name="Schema">The EasyJsonSchema document.</param>
@@ -149,7 +149,7 @@ public sealed record BatchOpResult(int Index, int Status, [property: JsonIgnore(
 /// <param name="RetryAfter">A Retry-After value when an operation is 429 or 503. Not part of the JSON body.</param>
 public sealed record BatchResult(IReadOnlyList<BatchOpResult> Results, [property: JsonIgnore] TimeSpan? RetryAfter = null);
 
-/// <summary>A list read from a batch, including the current schema.</summary>
+/// <summary>A List with its current schema. Batch <c>list</c> <c>get</c> (FR-56) and list-Lists (FR-24).</summary>
 /// <param name="Id">The list id.</param>
 /// <param name="Name">The name.</param>
 /// <param name="SchemaVersion">The current schema version.</param>

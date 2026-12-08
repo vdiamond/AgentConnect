@@ -60,6 +60,25 @@ public sealed class V10SpecTests
             AssertEntry(Tenant(tenants, suspended.Id), suspended, "Suspended");
             Assert.DoesNotContain(deleted.Id, tenants.Select(entry => entry.GetProperty("id").GetString()));
 
+            var north = await platform.Database.GetAsync(active.Id, CancellationToken.None);
+            var south = await platform.Database.GetAsync(suspended.Id, CancellationToken.None);
+            north!.Created = new DateTimeOffset(2026, 2, 2, 0, 0, 0, TimeSpan.Zero);
+            south!.Created = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            await platform.Database.ReplaceAsync(north, CancellationToken.None);
+            await platform.Database.ReplaceAsync(south, CancellationToken.None);
+            var baseline = await platform.SendAsync(HttpMethod.Get, "/tenants", null, null, admin: true);
+            Assert.Equal(200, baseline.Status);
+            var baselineIds = Json(baseline.Body).GetProperty("tenants").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()!).ToArray();
+            Assert.Equal(new[] { suspended.Id, active.Id }, baselineIds);
+            var whereUrl = "/tenants?where=" + Uri.EscapeDataString("""[{"path":"name","op":"eq","value":"no-such-tenant"}]""");
+            var orderUrl = "/tenants?orderBy=" + Uri.EscapeDataString("""{"path":"name"}""");
+            var filtered = await platform.SendAsync(HttpMethod.Get, whereUrl, null, null, admin: true);
+            var ordered = await platform.SendAsync(HttpMethod.Get, orderUrl, null, null, admin: true);
+            Assert.Equal(200, filtered.Status);
+            Assert.Equal(200, ordered.Status);
+            Assert.Equal(baselineIds, Json(filtered.Body).GetProperty("tenants").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()!).ToArray());
+            Assert.Equal(baselineIds, Json(ordered.Body).GetProperty("tenants").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()!).ToArray());
+
             var noKey = await platform.SendAsync(HttpMethod.Get, "/tenants", null, null, admin: false);
             var wrong = await SendAsync(platform.ApiClient, HttpMethod.Get, "/tenants", null, "wrong-key");
             var member = await platform.SendAsync(HttpMethod.Get, "/tenants", null, active.Token, admin: false);
@@ -399,6 +418,43 @@ public sealed class V10SpecTests
 
         var items = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items?shape=ids", null, owner.Token)).Body).GetProperty("items");
         Assert.Equal("keep", items.EnumerateArray().Select(entry => entry.GetProperty("id").GetString()).Single());
+
+        var seeded = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        _session.Platform.Database.InsertRaw(new ItemDocument
+        {
+            Id = ".",
+            TenantId = owner.TenantId,
+            WorkspaceId = workspace,
+            ListId = list,
+            Data = ItemDocument.ParseData("""{"title":"dot"}"""),
+            SchemaVersion = 1,
+            Created = seeded,
+            Updated = seeded,
+        });
+        _session.Platform.Database.InsertRaw(new ItemDocument
+        {
+            Id = "..",
+            TenantId = owner.TenantId,
+            WorkspaceId = workspace,
+            ListId = list,
+            Data = ItemDocument.ParseData("""{"title":"dots"}"""),
+            SchemaVersion = 1,
+            Created = seeded,
+            Updated = seeded.AddMinutes(1),
+        });
+        var seededRest = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items?shape=full", null, owner.Token)).Body).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(new[] { ".", "..", "keep" }, seededRest.Select(entry => entry.GetProperty("id").GetString()!).Order(StringComparer.Ordinal).ToArray());
+        Assert.All(seededRest, entry => Assert.Equal(JsonValueKind.Object, entry.GetProperty("data").ValueKind));
+        var seededMcp = await _session.ToolAsync(owner.Token, "query_items", new Dictionary<string, object?>
+        {
+            ["workspaceId"] = workspace,
+            ["listId"] = list,
+            ["shape"] = "full",
+        });
+        Assert.False(seededMcp.IsError);
+        var seededMcpItems = Json(seededMcp.Text).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(new[] { ".", "..", "keep" }, seededMcpItems.Select(entry => entry.GetProperty("id").GetString()!).Order(StringComparer.Ordinal).ToArray());
+        Assert.All(seededMcpItems, entry => Assert.Equal(JsonValueKind.Object, entry.GetProperty("data").ValueKind));
     }
 
     private static async Task<Made> CreateAsync(PlatformFixture platform, string name)

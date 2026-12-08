@@ -1,6 +1,6 @@
 # AgentConnect
 
-Multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. This repository implements AgentConnect specification v10.
+Multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. This repository implements AgentConnect specification v11.
 
 Guidance for Cursor agents is in [AGENTS.md](AGENTS.md).
 
@@ -17,7 +17,7 @@ Guidance for Cursor agents is in [AGENTS.md](AGENTS.md).
 - `src/AgentConnect.Mcp` — MCP Streamable HTTP server, stateless, at `/mcp`
 - `src/AgentConnect.DeletionJob` — one run of background deletion
 - `external/EasyJsonSchema` — submodule, spec v23, commit `91235520bd06f2ce67d14b84dd99af9df686eaa8`
-- `tests/AgentConnect.Tests` — unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-105`)
+- `tests/AgentConnect.Tests` — unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-106`)
 
 ## Build and test
 

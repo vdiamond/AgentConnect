@@ -107,6 +107,37 @@ public sealed class CoreTests
         }
     }
 
+    [Fact]
+    public void DotSegmentRules_RejectsIngressCollapsedParentsOnly()
+    {
+        Assert.False(DotSegmentRules.IsCollapsedParentPath(null));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath(""));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep%2F"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/schema/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/members/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/tenants/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces//a"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a//lists/b"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b//"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/Workspaces/a/"));
+        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/../"));
+
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/?shape=full"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/lists/b/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b%2F/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/?shape=full"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/tenants/t/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/tenants/t/?x=1"));
+    }
+
     [Theory]
     [InlineData(100, 50, "pageSizeDefault: must not exceed pageSizeMax")]
     [InlineData(0, 100, "pageSizeDefault: must be a whole number of at least 1")]

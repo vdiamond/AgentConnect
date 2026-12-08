@@ -201,11 +201,24 @@ public sealed class SpecTests
         Assert.Equal(400, invalid.Status);
         Assert.Equal("n/enum: enum only allowed on String or String[]", Error(invalid.Body));
 
-        var lists = Json(await Body(HttpMethod.Get, "/workspaces/" + w1 + "/lists", reader));
-        Assert.Equal("Tasks", lists.GetProperty("lists")[0].GetProperty("name").GetString());
-        Assert.Equal("Work", lists.GetProperty("lists")[0].GetProperty("description").GetString());
-
+        var notesSchema = """{"properties":[{"name":"note","type":"String","required":true}]}""";
+        var notes = await _session.SendAsync(HttpMethod.Post, "/workspaces/" + w1 + "/lists", new { name = "Notes", schema = JsonDocument.Parse(notesSchema).RootElement }, owner.Token);
+        Assert.Equal(200, notes.Status);
+        Assert.False(Json(created.Body).TryGetProperty("schema", out _));
+        Assert.False(Json(notes.Body).TryGetProperty("schema", out _));
+        Assert.False(Json(notes.Body).TryGetProperty("description", out _));
         var listId = Json(created.Body).GetProperty("id").GetString()!;
+        var notesId = Json(notes.Body).GetProperty("id").GetString()!;
+        var lists = Json(await Body(HttpMethod.Get, "/workspaces/" + w1 + "/lists", reader));
+        await AssertListedAsync(reader, w1, lists, listId, "Tasks", "Work");
+        await AssertListedAsync(reader, w1, lists, notesId, "Notes", null);
+        Assert.All(lists.GetProperty("lists").EnumerateArray(), item => Assert.False(item.TryGetProperty("row", out _)));
+        var listed = await _session.ToolAsync(reader, "list_lists", new Dictionary<string, object?> { ["workspaceId"] = w1 });
+        Assert.False(listed.IsError);
+        var mcpLists = Json(listed.Text);
+        await AssertListedAsync(reader, w1, mcpLists, listId, "Tasks", "Work");
+        await AssertListedAsync(reader, w1, mcpLists, notesId, "Notes", null);
+        Assert.Equal([1, 2], mcpLists.GetProperty("lists").EnumerateArray().Select(item => item.GetProperty("row").GetInt32()).Order().ToArray());
         var schema = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + w1 + "/lists/" + listId + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
         Assert.Equal(200, schema.Status);
         Assert.Equal(2, Json(schema.Body).GetProperty("schemaVersion").GetInt32());
@@ -319,6 +332,25 @@ public sealed class SpecTests
         var member = await MemberAsync(tenantId, email);
         var tenant = await _session.Platform.Database.GetAsync(tenantId, CancellationToken.None);
         return new Caller(member, tenant!);
+    }
+
+    private async Task AssertListedAsync(string token, string workspace, JsonElement page, string listId, string name, string? description)
+    {
+        var entry = page.GetProperty("lists").EnumerateArray().Single(item => item.GetProperty("id").GetString() == listId);
+        Assert.Equal(name, entry.GetProperty("name").GetString());
+        Assert.Equal(JsonValueKind.Object, entry.GetProperty("schema").ValueKind);
+        if (description is null)
+        {
+            Assert.False(entry.TryGetProperty("description", out _));
+        }
+        else
+        {
+            Assert.Equal(description, entry.GetProperty("description").GetString());
+        }
+
+        var schema = Json(await Body(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId + "/schema", token));
+        Assert.Equal(schema.GetProperty("schemaVersion").GetInt32(), entry.GetProperty("schemaVersion").GetInt32());
+        Assert.True(JsonElement.DeepEquals(schema.GetProperty("schema"), entry.GetProperty("schema")));
     }
 
     private static JsonElement Json(string json)
