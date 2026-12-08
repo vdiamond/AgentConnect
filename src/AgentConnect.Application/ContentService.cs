@@ -289,7 +289,7 @@ public sealed class ContentService
             return OperationResult<ListPageResult>.Fail(PlatformError.BadRequest("continuation: invalid token"));
         }
 
-        var views = page.Items.Select(ToView).ToArray();
+        var views = page.Items.Select(ToListed).ToArray();
         return OperationResult<ListPageResult>.Ok(new ListPageResult(
             views,
             PlatformSupport.Seal(fingerprint, window.Value.PageSize, page.Continuation, window.Value.RowStart + views.Length),
@@ -796,6 +796,12 @@ public sealed class ContentService
     private static ListView ToView(ListDocument list)
     {
         return new ListView(list.Id, list.Name, list.SchemaVersion, list.Description);
+    }
+
+    private static ListDetail ToListed(ListDocument list)
+    {
+        using var document = JsonDocument.Parse(list.Schema);
+        return new ListDetail(list.Id, list.Name, list.SchemaVersion, list.Description, document.RootElement.Clone());
     }
 
     private static JsonElement ParseElement(JsonElement data)

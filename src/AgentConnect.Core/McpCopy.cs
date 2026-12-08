@@ -37,8 +37,8 @@ public static class McpCopy
     /// <summary>Updates a Workspace name or description.</summary>
     public const string UpdateWorkspace = "Updates a Workspace's name or description (FR-18); WorkspaceOwner of that Workspace.";
 
-    /// <summary>Lists the Lists in a Workspace.</summary>
-    public const string ListLists = "Lists a Workspace's Lists, with optional `where` and `orderBy` (FR-55) and paging (FR-41); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace (FR-24).";
+    /// <summary>Lists the Lists in a Workspace, each with its current schema.</summary>
+    public const string ListLists = "Lists a Workspace's Lists, each with its current schema (FR-24), with optional `where` and `orderBy` (FR-55) and paging (FR-41); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace.";
 
     /// <summary>Creates a List.</summary>
     public const string CreateList = "Creates a List with a name, optional description and a valid EasyJsonSchema schema (FR-22); WorkspaceOwner of that Workspace.";

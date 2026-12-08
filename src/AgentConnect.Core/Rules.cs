@@ -226,6 +226,75 @@ public static class DotSegmentRules
         return false;
     }
 
+    /// <summary>
+    /// Reports whether <paramref name="target"/> is a parent path left when a trailing dot segment is removed.
+    /// Ingress that applies RFC 3986 dot-segment removal rewrites <c>.../items/..</c> and <c>.../items/.</c> into these
+    /// trailing-slash shapes before the app sees them. Rejecting the shapes stops that request from landing on the
+    /// parent List, Workspace, or Tenant. A trailing slash on an Item, a schema, or a collection is a different shape.
+    /// Literal segments match without regard to case, because routing does too. An absolute-form target uses its path.
+    /// Percent-encoding is left as written here; <c>%2F</c> is not a separator. The caller also checks the decoded request path.
+    /// </summary>
+    /// <param name="target">A raw request target, including absolute-form, or the decoded request path. The query string is ignored.</param>
+    /// <returns><see langword="true"/> when the path is one of the collapsed parent shapes.</returns>
+    public static bool IsCollapsedParentPath(string? target)
+    {
+        if (string.IsNullOrEmpty(target))
+        {
+            return false;
+        }
+
+        var path = PathOf(target);
+        if (path.Length < 2 || path[0] != '/' || path[^1] != '/')
+        {
+            return false;
+        }
+
+        Span<(int Start, int Length)> segments = stackalloc (int Start, int Length)[6];
+        var count = 0;
+        var start = 1;
+        for (var index = 1; index < path.Length; index++)
+        {
+            if (path[index] != '/')
+            {
+                continue;
+            }
+
+            var length = index - start;
+            if (length == 0 || count == segments.Length)
+            {
+                return false;
+            }
+
+            segments[count] = (start, length);
+            count++;
+            start = index + 1;
+        }
+
+        if (start != path.Length)
+        {
+            return false;
+        }
+
+        if (count == 2)
+        {
+            return EqualsSegment(path, segments[0], "workspaces") || EqualsSegment(path, segments[0], "tenants");
+        }
+
+        if (count == 4)
+        {
+            return EqualsSegment(path, segments[0], "workspaces") && EqualsSegment(path, segments[2], "lists");
+        }
+
+        if (count == 5)
+        {
+            return EqualsSegment(path, segments[0], "workspaces")
+                && EqualsSegment(path, segments[2], "lists")
+                && EqualsSegment(path, segments[4], "items");
+        }
+
+        return false;
+    }
+
     #region private
 
     private static bool IsDotSegment(ReadOnlySpan<char> segment)
@@ -254,6 +323,46 @@ public static class DotSegmentRules
         }
 
         return dots is 1 or 2;
+    }
+
+    private static bool EqualsSegment(ReadOnlySpan<char> path, (int Start, int Length) segment, string literal)
+    {
+        return path.Slice(segment.Start, segment.Length).Equals(literal, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ReadOnlySpan<char> PathOf(string target)
+    {
+        var path = target.AsSpan();
+        var end = path.Length;
+        var query = path.IndexOf('?');
+        if (query >= 0)
+        {
+            end = query;
+        }
+
+        var hash = path.IndexOf('#');
+        if (hash >= 0 && hash < end)
+        {
+            end = hash;
+        }
+
+        path = path[..end];
+        if (path.Length > 0 && path[0] != '/')
+        {
+            var scheme = path.IndexOf("://".AsSpan(), StringComparison.Ordinal);
+            if (scheme >= 0)
+            {
+                var pathStart = path[(scheme + 3)..].IndexOf('/');
+                if (pathStart < 0)
+                {
+                    return default;
+                }
+
+                path = path[(scheme + 3 + pathStart)..];
+            }
+        }
+
+        return path;
     }
 
     #endregion

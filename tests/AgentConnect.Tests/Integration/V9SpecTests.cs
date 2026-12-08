@@ -260,6 +260,7 @@ public sealed class V9SpecTests
             new { op = "upsert", type = "list", workspaceId = live, name = "tasks", schema = JsonDocument.Parse(Schema).RootElement },
         });
         Assert.Equal(new[] { 424, 409 }, Statuses(names.Body));
+        Assert.Equal("$: not applied", Json(names.Body).GetProperty("results")[0].GetProperty("error").GetString());
         Assert.Equal("name: already exists", Json(names.Body).GetProperty("results")[1].GetProperty("error").GetString());
         Assert.Equal(0, Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists", null, owner.Token)).Body).GetProperty("lists").GetArrayLength());
 
@@ -273,6 +274,107 @@ public sealed class V9SpecTests
         Assert.Equal("operations[1]: duplicate target", Error((await BatchAsync(owner.Token, new object[] { new { op = "get", type = "member", email = "Ann@example.com" }, new { op = "delete", type = "member", email = "ann@example.com" } })).Body));
         Assert.Equal("operations[1]: duplicate target", Error((await BatchAsync(owner.Token, new object[] { Item("upsert", live, "l", "same", new { title = "a" }), Item("delete", live, "l", "same", null) })).Body));
         Assert.Equal("operations[1]: duplicate target", Error((await BatchAsync(owner.Token, new object[] { Item("upsert", live, "l", "same", new { title = "a" }), Item("upsert", live, "l", "same", new { title = "b" }) })).Body));
+
+        var baseList = await CreateListAsync(owner.Token, live, "Base", null);
+        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Put, "/workspaces/" + live + "/lists/" + baseList + "/items/kept", new { title = "kept" }, owner.Token)).Status);
+        var twin = await BatchAsync(owner.Token, new object[]
+        {
+            Item("get", live, baseList, "kept", null),
+            Item("get", live, baseList, "kept", null),
+        });
+        Assert.Equal(200, twin.Status);
+        Assert.Equal(new[] { 200, 200 }, Statuses(twin.Body));
+        var twinResults = Json(twin.Body).GetProperty("results");
+        Assert.Equal("kept", twinResults[0].GetProperty("result").GetProperty("id").GetString());
+        Assert.Equal("kept", twinResults[0].GetProperty("result").GetProperty("data").GetProperty("title").GetString());
+        Assert.Equal("kept", twinResults[1].GetProperty("result").GetProperty("id").GetString());
+        Assert.Equal("kept", twinResults[1].GetProperty("result").GetProperty("data").GetProperty("title").GetString());
+
+        var fresh = await BatchAsync(owner.Token, new object[]
+        {
+            Item("upsert", live, baseList, "fresh", new { title = "x" }),
+            Item("get", live, baseList, "fresh", null),
+        });
+        Assert.Equal(400, fresh.Status);
+        Assert.Equal("operations[1]: duplicate target", Error(fresh.Body));
+        Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList + "/items/fresh", null, owner.Token)).Status);
+
+        var example = await BatchAsync(owner.Token, new object[]
+        {
+            Item("upsert", live, baseList, "t1", new { title = "one" }),
+            Item("upsert", live, baseList, "t2", new { title = "two" }),
+            Item("get", live, baseList, "t1", null),
+        });
+        Assert.Equal(400, example.Status);
+        Assert.Equal("operations[2]: duplicate target", Error(example.Body));
+        Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList + "/items/t1", null, owner.Token)).Status);
+        Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList + "/items/t2", null, owner.Token)).Status);
+
+        const string nextSchema = """{"properties":[{"name":"title","type":"String","required":true},{"name":"note","type":"String"}]}""";
+        const string laterSchema = """{"properties":[{"name":"title","type":"String","required":true},{"name":"rank","type":"Int32","required":true}]}""";
+        var schemaOnly = await BatchAsync(owner.Token, new object[]
+        {
+            new { op = "upsert", type = "list", workspaceId = live, listId = baseList, schema = JsonDocument.Parse(nextSchema).RootElement },
+        });
+        Assert.Equal(new[] { 200 }, Statuses(schemaOnly.Body));
+        var schemaResult = Json(schemaOnly.Body).GetProperty("results")[0].GetProperty("result");
+        Assert.Equal(["schema", "schemaVersion"], schemaResult.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal(2, schemaResult.GetProperty("schemaVersion").GetInt32());
+        using (var expectedSchema = JsonDocument.Parse(nextSchema))
+        {
+            Assert.True(JsonElement.DeepEquals(expectedSchema.RootElement, schemaResult.GetProperty("schema")));
+        }
+
+        var createdList = await BatchAsync(owner.Token, new object[]
+        {
+            new { op = "upsert", type = "list", workspaceId = live, name = "Created", description = "Desk", schema = JsonDocument.Parse(Schema).RootElement },
+        });
+        Assert.Equal(new[] { 200 }, Statuses(createdList.Body));
+        var createdResult = Json(createdList.Body).GetProperty("results")[0].GetProperty("result");
+        Assert.Equal(["id", "name", "schemaVersion", "description"], createdResult.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal("Created", createdResult.GetProperty("name").GetString());
+        Assert.Equal("Desk", createdResult.GetProperty("description").GetString());
+        Assert.Equal(1, createdResult.GetProperty("schemaVersion").GetInt32());
+        Assert.False(createdResult.TryGetProperty("schema", out _));
+
+        var named = await BatchAsync(owner.Token, new object[]
+        {
+            new { op = "upsert", type = "list", workspaceId = live, listId = baseList, name = "Renamed" },
+        });
+        Assert.Equal(new[] { 200 }, Statuses(named.Body));
+        var namedResult = Json(named.Body).GetProperty("results")[0].GetProperty("result");
+        Assert.Equal(["id", "name", "schemaVersion"], namedResult.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal("Renamed", namedResult.GetProperty("name").GetString());
+        Assert.Equal(2, namedResult.GetProperty("schemaVersion").GetInt32());
+
+        var described = await BatchAsync(owner.Token, new object[]
+        {
+            new { op = "upsert", type = "list", workspaceId = live, listId = baseList, description = "Only" },
+        });
+        Assert.Equal(new[] { 200 }, Statuses(described.Body));
+        var describedResult = Json(described.Body).GetProperty("results")[0].GetProperty("result");
+        Assert.Equal(["id", "name", "schemaVersion", "description"], describedResult.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal("Only", describedResult.GetProperty("description").GetString());
+        Assert.Equal(2, describedResult.GetProperty("schemaVersion").GetInt32());
+        Assert.False(describedResult.TryGetProperty("schema", out _));
+
+        var both = await BatchAsync(owner.Token, new object[]
+        {
+            new { op = "upsert", type = "list", workspaceId = live, listId = baseList, name = "Both", schema = JsonDocument.Parse(laterSchema).RootElement },
+        });
+        Assert.Equal(new[] { 200 }, Statuses(both.Body));
+        var bothResult = Json(both.Body).GetProperty("results")[0].GetProperty("result");
+        Assert.Equal(["id", "name", "schemaVersion", "description"], bothResult.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal("Both", bothResult.GetProperty("name").GetString());
+        Assert.Equal("Only", bothResult.GetProperty("description").GetString());
+        Assert.Equal(3, bothResult.GetProperty("schemaVersion").GetInt32());
+        Assert.False(bothResult.TryGetProperty("schema", out _));
+        var storedSchema = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList + "/schema", null, owner.Token)).Body);
+        Assert.Equal(3, storedSchema.GetProperty("schemaVersion").GetInt32());
+        using (var expectedLater = JsonDocument.Parse(laterSchema))
+        {
+            Assert.True(JsonElement.DeepEquals(expectedLater.RootElement, storedSchema.GetProperty("schema")));
+        }
     }
 
     [Fact]
@@ -443,7 +545,11 @@ public sealed class V9SpecTests
         var owner = await _session.CreateTenantAsync("Rows");
         await using (var client = await _session.Platform.McpClientAsync(owner.Token))
         {
-            Assert.Equal(McpCopy.Instructions, client.ServerInstructions);
+            var instructions = client.ServerInstructions;
+            Assert.Equal(McpCopy.Instructions, instructions);
+            Assert.NotNull(instructions);
+            Assert.False(instructions.EndsWith('\n') || instructions.EndsWith('\r'));
+            Assert.EndsWith(".", instructions);
             var tools = await client.ListToolsAsync();
             var expected = new Dictionary<string, string>(StringComparer.Ordinal)
             {

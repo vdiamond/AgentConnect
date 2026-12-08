@@ -106,6 +106,20 @@ public sealed class MoreSpecTests
         Assert.Equal(403, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/members", null, writeToken)).Status);
         var revoked = await _session.ToolAsync(owner.Token, "revoke_workspace_access", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["email"] = known });
         Assert.False(revoked.IsError);
+
+        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + listId + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token)).Status);
+        await PutItem(owner.Token, workspace, listId, "i3", """{"title":"Plan sprint","status":"open","priority":5,"due":"2026-12-10T09:00:00Z","done":false}""");
+        var bareUrl = "/workspaces/" + workspace + "/lists/" + listId + "/items?shape=full&schemaVersion=" + Uri.EscapeDataString("""{"eq":3}""");
+        var bareVersion = await _session.SendAsync(HttpMethod.Get, bareUrl, null, owner.Token);
+        var plain = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId + "/items?shape=full", null, owner.Token);
+        Assert.Equal(200, bareVersion.Status);
+        Assert.Equal(200, plain.Status);
+        Assert.False(bareUrl.Contains("query=", StringComparison.Ordinal));
+        var bareItems = Json(bareVersion.Body).GetProperty("items").EnumerateArray().ToArray();
+        var plainItems = Json(plain.Body).GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(plainItems.Select(item => item.GetProperty("id").GetString()).ToArray(), bareItems.Select(item => item.GetProperty("id").GetString()).ToArray());
+        Assert.Equal(3, bareItems.Length);
+        Assert.True(bareItems.Select(item => item.GetProperty("schemaVersion").GetInt32()).Distinct().Count() > 1);
     }
 
     [Fact]
