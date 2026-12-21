@@ -28,3 +28,4 @@ public sealed class MyClass
     private readonly int _count;
     #endregion
 }
+```
