@@ -20,7 +20,7 @@ public static class McpCopy
         - If a result contains a token, show it once, say it will not be shown again, and never repeat or store it.
 
         Working well:
-        - Read get_schema before writing Items. Let the server filter and sort (where, orderBy).
+        - Read the List's schema (list_lists or get_list) before writing Items. Let the server filter and sort (where, orderBy).
         - After a schema change, tell the person older Items may need migrating.
 
         Errors ("<path>: <problem>"):
@@ -40,20 +40,17 @@ public static class McpCopy
     /// <summary>Lists the Lists in a Workspace, each with its current schema.</summary>
     public const string ListLists = "Lists a Workspace's Lists, each with its current schema (FR-24), with optional `where` and `orderBy` (FR-55) and paging (FR-41); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace.";
 
-    /// <summary>Creates a List.</summary>
-    public const string CreateList = "Creates a List with a name, optional description and a valid EasyJsonSchema schema (FR-22); WorkspaceOwner of that Workspace.";
+    /// <summary>Reads one List with its current schema.</summary>
+    public const string GetList = "Returns one List with its current schema and `schemaVersion` (FR-25); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace.";
 
-    /// <summary>Updates a List name or description.</summary>
-    public const string UpdateList = "Updates a List's name or description (FR-40); WorkspaceOwner of that Workspace. The schema is changed only with `update_schema` (FR-26).";
+    /// <summary>Creates a List.</summary>
+    public const string CreateList = "Creates a List with a name, optional description and a valid EasyJsonSchema schema, optionally with a caller-supplied `id` (FR-22, FR-45); WorkspaceOwner of that Workspace.";
+
+    /// <summary>Updates a List name, description or schema.</summary>
+    public const string UpdateList = "Updates a List's name, description or schema (FR-40, FR-26); WorkspaceOwner of that Workspace. A valid new schema replaces the current one and increments `schemaVersion` by 1; existing Items keep their stored version.";
 
     /// <summary>Deletes a List.</summary>
     public const string DeleteList = "Deletes a List and hides it at once; its Items are removed in the background (FR-23, FR-51); WorkspaceOwner of that Workspace.";
-
-    /// <summary>Reads a List schema.</summary>
-    public const string GetSchema = "Returns a List's current schema and `schemaVersion` (FR-25); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace.";
-
-    /// <summary>Replaces a List schema.</summary>
-    public const string UpdateSchema = "Replaces a List's schema and increments `schemaVersion` by 1 if valid (FR-26); WorkspaceOwner of that Workspace. Existing Items keep their stored version.";
 
     /// <summary>Queries Items.</summary>
     public const string QueryItems = "Lists Items of one List; `shape` is required (`full` or `ids`); optional `schemaVersion`, `where` and `orderBy` (FR-29), paged (FR-41); WorkspaceOwner, WorkspaceWrite or WorkspaceRead of that Workspace.";

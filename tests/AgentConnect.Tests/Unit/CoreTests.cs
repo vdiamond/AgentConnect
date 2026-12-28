@@ -42,6 +42,25 @@ public sealed class CoreTests
     }
 
     [Fact]
+    [Trait("T", "T-113")]
+    public void Token_RoundTripsAnEmailMemberIdAndATenantIdWithADot()
+    {
+        var service = new TokenService(Convert.ToBase64String(new byte[32]));
+        var email = service.Issue("tenant", "ann@example.com");
+        Assert.True(service.TryParse(email.Token, out var tenant, out var member, out var secret));
+        Assert.Equal("tenant", tenant);
+        Assert.Equal("ann@example.com", member);
+        Assert.True(service.HashMatches(secret, email.Hash));
+
+        var dotted = service.Issue("acme.prod", "ann@example.com");
+        Assert.True(service.TryParse(dotted.Token, out tenant, out member, out secret));
+        Assert.Equal("acme.prod", tenant);
+        Assert.Equal("ann@example.com", member);
+        Assert.True(service.HashMatches(secret, dotted.Hash));
+        Assert.Equal(dotted.Token, service.Decrypt(dotted.Encrypted));
+    }
+
+    [Fact]
     [Trait("T", "T-53")]
     public void EmailRules_RejectsTheThreeInvalidForms()
     {
@@ -115,7 +134,7 @@ public sealed class CoreTests
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/items/keep%2F"));
-        Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/schema/"));
+        Assert.True(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/b/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/lists/"));
         Assert.False(DotSegmentRules.IsCollapsedParentPath("/workspaces/a/members/"));
@@ -272,14 +291,14 @@ public sealed class CoreTests
         var tokens = new TokenService(key);
         var members = new MemberService(database, database, tokens, email, new RecordingAudit(), new SystemClock(), options, NullLogger<MemberService>.Instance);
         var tenants = new TenantService(database, database, tokens, email, new RecordingAudit(), new SystemClock(), options, NullLogger<TenantService>.Instance);
-        var created = await tenants.CreateAsync("Race", "owner@example.com", CancellationToken.None);
+        var created = await tenants.CreateAsync(null, false, "Race", null, false, "owner@example.com", CancellationToken.None);
         Assert.True(created.IsSuccess);
         var tenant = (await database.GetAsync(created.Value!.Id, CancellationToken.None))!;
         var owner = (await database.GetAsync(tenant.Id, tenant.FirstMemberId, CancellationToken.None))!;
         var caller = new Caller(owner, tenant);
         var added = await members.AddAsync(caller, "ann@example.com", CancellationToken.None);
         Assert.True(added.IsSuccess);
-        var before = (await database.GetAsync(tenant.Id, added.Value!.Id, CancellationToken.None))!;
+        var before = (await database.GetAsync(tenant.Id, added.Value!.Email, CancellationToken.None))!;
         email.OnSend = async () =>
         {
             var regenerated = await members.RegenerateAsync(caller, "ann@example.com", CancellationToken.None);
@@ -288,7 +307,7 @@ public sealed class CoreTests
         var sent = await members.SendInvitationAsync(caller, "ann@example.com", CancellationToken.None);
         Assert.True(sent.IsSuccess);
         Assert.True(sent.Value!.EmailSent);
-        var after = (await database.GetAsync(tenant.Id, added.Value.Id, CancellationToken.None))!;
+        var after = (await database.GetAsync(tenant.Id, added.Value.Email, CancellationToken.None))!;
         Assert.NotEqual(before.TokenHash, after.TokenHash);
         Assert.True(after.InvitationSent);
     }
@@ -471,7 +490,6 @@ public sealed class CoreTests
         {
             Id = "self",
             TenantId = "t",
-            Email = "a@example.com",
             IsTenantOwner = isOwner,
         };
         if (role is not null)

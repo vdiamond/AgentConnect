@@ -82,7 +82,7 @@ public sealed class MemberService
             return OperationResult<MemberResult>.Fail(duplicate);
         }
         Audit(caller.Member.Id, AuditActions.MemberAdded, ("tenantId", caller.Tenant.Id), ("memberId", member.Id));
-        return OperationResult<MemberResult>.Ok(new MemberResult(member.Id, member.Email, member.IsTenantOwner, member.InvitationSent, token));
+        return OperationResult<MemberResult>.Ok(new MemberResult(member.Id, member.IsTenantOwner, member.InvitationSent, token));
     }
 
     /// <summary>Sends or resends the invitation. The token does not change. FR-3.</summary>
@@ -98,7 +98,7 @@ public sealed class MemberService
             return OperationResult<EmailSentResult>.Fail(member.Error);
         }
 
-        var sent = await SendInvitationMailAsync(caller.Member.Id, caller.Member.Email, member.Value!, caller.Tenant, null, null, cancellationToken).ConfigureAwait(false);
+        var sent = await SendInvitationMailAsync(caller.Member.Id, caller.Member.Id, member.Value!, caller.Tenant, null, null, cancellationToken).ConfigureAwait(false);
         return OperationResult<EmailSentResult>.Ok(new EmailSentResult(sent));
     }
 
@@ -163,7 +163,7 @@ public sealed class MemberService
         }
 
         var previous = member.Value!.LastTokenSent is DateTimeOffset sent && member.Value.LastTokenIssued > sent;
-        var message = EmailTemplates.Token(member.Value.Email, caller.Tenant.Name, token, _options.McpServerUrl, _options.RestApiUrl, previous);
+        var message = EmailTemplates.Token(member.Value.Id, caller.Tenant.Name, token, _options.McpServerUrl, _options.RestApiUrl, previous);
         var sentOk = await PlatformSupport.TrySendAsync(_email, _logger, message, cancellationToken).ConfigureAwait(false);
         if (!sentOk)
         {
@@ -415,7 +415,7 @@ public sealed class MemberService
             Audit(caller.Member.Id, AuditActions.WorkspaceRoleChanged, ("tenantId", caller.Tenant.Id), ("workspaceId", workspaceId), ("memberId", member.Id));
         }
 
-        return OperationResult<WorkspaceMemberView>.Ok(new WorkspaceMemberView(member.Email, StoredRoles.ToApi(stored)));
+        return OperationResult<WorkspaceMemberView>.Ok(new WorkspaceMemberView(member.Id, StoredRoles.ToApi(stored)));
     }
 
     /// <summary>Removes a workspace role. FR-20.</summary>
@@ -523,7 +523,7 @@ public sealed class MemberService
             return OperationResult<WorkspaceMemberPageResult>.Fail(PlatformError.BadRequest("continuation: invalid token"));
         }
 
-        var views = page.Items.Select(member => new WorkspaceMemberView(member.Email, StoredRoles.ToApi(member.WorkspaceRoles[workspaceId]))).ToArray();
+        var views = page.Items.Select(member => new WorkspaceMemberView(member.Id, StoredRoles.ToApi(member.WorkspaceRoles[workspaceId]))).ToArray();
         return OperationResult<WorkspaceMemberPageResult>.Ok(new WorkspaceMemberPageResult(
             views,
             PlatformSupport.Seal(fingerprint, window.Value.PageSize, page.Continuation, window.Value.RowStart + views.Length),
@@ -595,9 +595,9 @@ public sealed class MemberService
 
         Audit(caller.Member.Id, AuditActions.WorkspaceRoleAssigned, ("tenantId", caller.Tenant.Id), ("workspaceId", workspace.Id), ("memberId", member.Id));
         var sent = !member.InvitationSent
-            ? await SendInvitationMailAsync(caller.Member.Id, caller.Member.Email, member, caller.Tenant, workspace.Name, StoredRoles.ToApi(storedRole), cancellationToken).ConfigureAwait(false)
+            ? await SendInvitationMailAsync(caller.Member.Id, caller.Member.Id, member, caller.Tenant, workspace.Name, StoredRoles.ToApi(storedRole), cancellationToken).ConfigureAwait(false)
             : await SendAccessMailAsync(caller, member, workspace, storedRole, cancellationToken).ConfigureAwait(false);
-        return OperationResult<RoleAssignmentResult>.Ok(new RoleAssignmentResult(member.Email, StoredRoles.ToApi(storedRole), sent));
+        return OperationResult<RoleAssignmentResult>.Ok(new RoleAssignmentResult(member.Id, StoredRoles.ToApi(storedRole), sent));
     }
 
     private async Task<bool> SendInvitationMailAsync(string actorId, string invitedBy, MemberDocument member, TenantDocument tenant, string? workspaceName, string? role, CancellationToken cancellationToken)
@@ -607,7 +607,7 @@ public sealed class MemberService
             return false;
         }
 
-        var message = EmailTemplates.Invitation(member.Email, tenant.Name, invitedBy, workspaceName, role, token, _options.McpServerUrl, _options.RestApiUrl);
+        var message = EmailTemplates.Invitation(member.Id, tenant.Name, invitedBy, workspaceName, role, token, _options.McpServerUrl, _options.RestApiUrl);
         if (!await PlatformSupport.TrySendAsync(_email, _logger, message, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -624,7 +624,7 @@ public sealed class MemberService
 
     private async Task<bool> SendAccessMailAsync(Caller caller, MemberDocument member, WorkspaceDocument workspace, string storedRole, CancellationToken cancellationToken)
     {
-        var message = EmailTemplates.WorkspaceAccess(member.Email, caller.Tenant.Name, workspace.Name, StoredRoles.ToApi(storedRole), caller.Member.Email);
+        var message = EmailTemplates.WorkspaceAccess(member.Id, caller.Tenant.Name, workspace.Name, StoredRoles.ToApi(storedRole), caller.Member.Id);
         return await PlatformSupport.TrySendAsync(_email, _logger, message, cancellationToken).ConfigureAwait(false);
     }
 
@@ -645,14 +645,13 @@ public sealed class MemberService
 
     private (MemberDocument Member, string Token) CreateMember(string tenantId, string email, bool isTenantOwner)
     {
-        var id = PlatformSupport.NewId();
+        var id = EmailRules.ToId(email);
         var issued = _tokens.Issue(tenantId, id);
         var now = _clock.UtcNow;
         var member = new MemberDocument
         {
             Id = id,
             TenantId = tenantId,
-            Email = email,
             TokenHash = issued.Hash,
             TokenEncrypted = issued.Encrypted,
             IsTenantOwner = isTenantOwner,
@@ -764,7 +763,7 @@ public sealed class MemberService
 
     private static MemberResult ToResult(MemberDocument member)
     {
-        return new MemberResult(member.Id, member.Email, member.IsTenantOwner, member.InvitationSent);
+        return new MemberResult(member.Id, member.IsTenantOwner, member.InvitationSent);
     }
 
     #endregion

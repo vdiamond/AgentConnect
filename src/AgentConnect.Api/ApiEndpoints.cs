@@ -39,11 +39,10 @@ public static class ApiEndpoints
         app.MapDelete("/workspaces/{id}/members/{email}", RemoveWorkspaceMemberAsync);
         app.MapPatch("/workspaces/{id}/members/{email}", ChangeRoleAsync);
         app.MapPost("/workspaces/{id}/lists", CreateListAsync);
+        app.MapGet("/workspaces/{id}/lists/{listId}", GetListAsync);
         app.MapPatch("/workspaces/{id}/lists/{listId}", PatchListAsync);
         app.MapDelete("/workspaces/{id}/lists/{listId}", DeleteListAsync);
         app.MapGet("/workspaces/{id}/lists", ListListsAsync);
-        app.MapPut("/workspaces/{id}/lists/{listId}/schema", UpdateSchemaAsync);
-        app.MapGet("/workspaces/{id}/lists/{listId}/schema", GetSchemaAsync);
         app.MapGet("/workspaces/{id}/lists/{listId}/items", QueryItemsAsync);
         app.MapGet("/workspaces/{id}/lists/{listId}/items/{itemId}", GetItemAsync);
         app.MapPut("/workspaces/{id}/lists/{listId}/items/{itemId}", UpsertItemAsync);
@@ -66,7 +65,7 @@ public static class ApiEndpoints
             return;
         }
 
-        if (await UnknownAsync(http, body, "name", "email").ConfigureAwait(false))
+        if (await UnknownAsync(http, body, "id", "name", "description", "email").ConfigureAwait(false))
         {
             return;
         }
@@ -79,7 +78,20 @@ public static class ApiEndpoints
             return;
         }
 
-        var result = await tenants.CreateAsync(name, email, http.RequestAborted).ConfigureAwait(false);
+        if (!TryCallerId(body, out var id, out var idSpecified, out var idError))
+        {
+            await WriteErrorAsync(http, PlatformError.BadRequest(idError!)).ConfigureAwait(false);
+            return;
+        }
+
+        var descriptionSpecified = body.TryGetProperty("description", out var descriptionValue) && descriptionValue.ValueKind != JsonValueKind.Null;
+        if (descriptionSpecified && descriptionValue.ValueKind != JsonValueKind.String)
+        {
+            await WriteErrorAsync(http, PlatformError.BadRequest("description: expected String, found " + JsonKinds.Of(descriptionValue))).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await tenants.CreateAsync(id, idSpecified, name, Text(body, "description"), descriptionSpecified, email, http.RequestAborted).ConfigureAwait(false);
         await WriteAsync(http, result).ConfigureAwait(false);
     }
 
@@ -152,10 +164,16 @@ public static class ApiEndpoints
             return;
         }
 
-        var unknown = Unknown(body, "pageSizeDefault", "pageSizeMax");
+        var unknown = Unknown(body, "description", "pageSizeDefault", "pageSizeMax");
         if (unknown is not null)
         {
             await WriteErrorAsync(http, PlatformError.BadRequest(unknown + ": unknown field")).ConfigureAwait(false);
+            return;
+        }
+
+        if (body.TryGetProperty("description", out var description) && description.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+        {
+            await WriteErrorAsync(http, PlatformError.BadRequest("description: expected String, found " + JsonKinds.Of(description))).ConfigureAwait(false);
             return;
         }
 
@@ -183,7 +201,7 @@ public static class ApiEndpoints
             pageSizeMax = number;
         }
 
-        await WriteAsync(http, await tenants.UpdateSettingsAsync(Caller(http), pageSizeDefault, pageSizeMax, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+        await WriteAsync(http, await tenants.UpdateSettingsAsync(Caller(http), Optional(body, "description", true), pageSizeDefault, pageSizeMax, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async Task AddMemberAsync(HttpContext http, MemberService members)
@@ -293,8 +311,14 @@ public static class ApiEndpoints
             return;
         }
 
-        if (await UnknownAsync(http, body, "name", "description", "members").ConfigureAwait(false))
+        if (await UnknownAsync(http, body, "id", "name", "description", "members").ConfigureAwait(false))
         {
+            return;
+        }
+
+        if (!TryCallerId(body, out var workspaceId, out var idSpecified, out var idError))
+        {
+            await WriteErrorAsync(http, PlatformError.BadRequest(idError!)).ConfigureAwait(false);
             return;
         }
 
@@ -305,35 +329,35 @@ public static class ApiEndpoints
             return;
         }
 
-            var initial = new List<InitialRole>();
-            if (body.TryGetProperty("members", out var members) && members.ValueKind != JsonValueKind.Null)
+        var initial = new List<InitialRole>();
+        if (body.TryGetProperty("members", out var members) && members.ValueKind != JsonValueKind.Null)
+        {
+            if (members.ValueKind != JsonValueKind.Array)
             {
-                if (members.ValueKind != JsonValueKind.Array)
+                await WriteErrorAsync(http, PlatformError.BadRequest("members: expected array, found " + JsonKinds.Of(members))).ConfigureAwait(false);
+                return;
+            }
+
+            var memberIndex = 0;
+            foreach (var entry in members.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
                 {
-                    await WriteErrorAsync(http, PlatformError.BadRequest("members: expected array, found " + JsonKinds.Of(members))).ConfigureAwait(false);
+                    await WriteErrorAsync(http, PlatformError.BadRequest("members: expected Object, found " + JsonKinds.Of(entry))).ConfigureAwait(false);
                     return;
                 }
 
-                var memberIndex = 0;
-                foreach (var entry in members.EnumerateArray())
+                if (await UnknownAtAsync(http, entry, "members[" + memberIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]", "email", "role").ConfigureAwait(false))
                 {
-                    if (entry.ValueKind != JsonValueKind.Object)
-                    {
-                        await WriteErrorAsync(http, PlatformError.BadRequest("members: expected Object, found " + JsonKinds.Of(entry))).ConfigureAwait(false);
-                        return;
-                    }
-
-                    if (await UnknownAtAsync(http, entry, "members[" + memberIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]", "email", "role").ConfigureAwait(false))
-                    {
-                        return;
-                    }
-
-                    initial.Add(new InitialRole(Text(entry, "email"), Text(entry, "role")));
-                    memberIndex++;
+                    return;
                 }
-            }
 
-        var result = await workspaces.CreateAsync(Caller(http), name, Text(body, "description"), body.TryGetProperty("description", out _) && body.GetProperty("description").ValueKind != JsonValueKind.Null, initial, http.RequestAborted).ConfigureAwait(false);
+                initial.Add(new InitialRole(Text(entry, "email"), Text(entry, "role")));
+                memberIndex++;
+            }
+        }
+
+        var result = await workspaces.CreateAsync(Caller(http), workspaceId, idSpecified, name, Text(body, "description"), body.TryGetProperty("description", out _) && body.GetProperty("description").ValueKind != JsonValueKind.Null, initial, http.RequestAborted).ConfigureAwait(false);
         await WriteAsync(http, result).ConfigureAwait(false);
     }
 
@@ -469,8 +493,14 @@ public static class ApiEndpoints
             return;
         }
 
-        if (await UnknownAsync(http, body, "name", "description", "schema").ConfigureAwait(false))
+        if (await UnknownAsync(http, body, "id", "name", "description", "schema").ConfigureAwait(false))
         {
+            return;
+        }
+
+        if (!TryCallerId(body, out var listId, out var idSpecified, out var idError))
+        {
+            await WriteErrorAsync(http, PlatformError.BadRequest(idError!)).ConfigureAwait(false);
             return;
         }
 
@@ -487,7 +517,7 @@ public static class ApiEndpoints
             schema = schemaElement.GetRawText();
         }
 
-        var result = await content.CreateListAsync(Caller(http), id, name, Text(body, "description"), body.TryGetProperty("description", out _) && body.GetProperty("description").ValueKind != JsonValueKind.Null, schema, http.RequestAborted).ConfigureAwait(false);
+        var result = await content.CreateListAsync(Caller(http), id, listId, idSpecified, name, Text(body, "description"), body.TryGetProperty("description", out _) && body.GetProperty("description").ValueKind != JsonValueKind.Null, schema, http.RequestAborted).ConfigureAwait(false);
         await WriteAsync(http, result).ConfigureAwait(false);
     }
 
@@ -504,7 +534,7 @@ public static class ApiEndpoints
             return;
         }
 
-        if (await UnknownAsync(http, body, "name", "description").ConfigureAwait(false))
+        if (await UnknownAsync(http, body, "name", "description", "schema").ConfigureAwait(false))
         {
             return;
         }
@@ -515,7 +545,18 @@ public static class ApiEndpoints
             return;
         }
 
-        await WriteAsync(http, await content.UpdateListAsync(Caller(http), id, listId, Optional(body, "name", false), Optional(body, "description", true), http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+        string? schema = null;
+        if (body.TryGetProperty("schema", out var schemaElement) && schemaElement.ValueKind != JsonValueKind.Null)
+        {
+            schema = schemaElement.GetRawText();
+        }
+
+        await WriteAsync(http, await content.UpdateListAsync(Caller(http), id, listId, Optional(body, "name", false), Optional(body, "description", true), schema, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    private static async Task GetListAsync(HttpContext http, string id, string listId, ContentService content)
+    {
+        await WriteAsync(http, await content.GetListAsync(Caller(http), id, listId, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async Task DeleteListAsync(HttpContext http, string id, string listId, ContentService content)
@@ -533,18 +574,6 @@ public static class ApiEndpoints
 
         var (size, specified) = PageSize(http);
         await WriteAsync(http, await content.ListListsAsync(Caller(http), id, size, specified, Continuation(http), http.RequestAborted, null, where, orderBy, unknown)).ConfigureAwait(false);
-    }
-
-    private static async Task UpdateSchemaAsync(HttpContext http, string id, string listId, ContentService content)
-    {
-        using var reader = new StreamReader(http.Request.Body);
-        var schema = await reader.ReadToEndAsync(http.RequestAborted).ConfigureAwait(false);
-        await WriteAsync(http, await content.UpdateSchemaAsync(Caller(http), id, listId, schema, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
-    }
-
-    private static async Task GetSchemaAsync(HttpContext http, string id, string listId, ContentService content)
-    {
-        await WriteAsync(http, await content.GetSchemaAsync(Caller(http), id, listId, http.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async Task QueryItemsAsync(HttpContext http, string id, string listId, ContentService content)
@@ -692,6 +721,27 @@ public static class ApiEndpoints
         }
 
         return null;
+    }
+
+    private static bool TryCallerId(JsonElement body, out string? id, out bool specified, out string? error)
+    {
+        id = null;
+        specified = false;
+        error = null;
+        if (!body.TryGetProperty("id", out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        specified = true;
+        if (value.ValueKind != JsonValueKind.String || !ResourceIdRules.IsValid(value.GetString()))
+        {
+            error = "id: invalid";
+            return false;
+        }
+
+        id = value.GetString();
+        return true;
     }
 
     private static string? RequiredName(JsonElement body, out string? error)

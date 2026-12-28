@@ -14,7 +14,7 @@ public sealed class McpSmokeTests
 
     [Fact]
     [Trait("T", "T-26")]
-    public async Task Mcp_ExposesTheNineteenTools()
+    public async Task Mcp_ExposesTheEighteenTools()
     {
         var email = "mcp-owner@example.com";
         var created = await _platform.SendAsync(HttpMethod.Post, "/tenants", new { name = "Mcp", email }, null, admin: true);
@@ -32,7 +32,7 @@ public sealed class McpSmokeTests
                 "delete_item",
                 "delete_list",
                 "get_item",
-                "get_schema",
+                "get_list",
                 "invite_member",
                 "list_lists",
                 "list_workspace_members",
@@ -42,7 +42,6 @@ public sealed class McpSmokeTests
                 "revoke_workspace_access",
                 "set_tenant_owner",
                 "update_list",
-                "update_schema",
                 "update_workspace",
                 "upsert_item",
             },

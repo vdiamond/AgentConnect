@@ -150,7 +150,7 @@ public sealed class BatchService
         }
         catch (DuplicateValueException)
         {
-            errors[prepared.ConflictIndex] = PlatformError.Conflict("name: already exists");
+            errors[prepared.ConflictIndex] = PlatformError.Conflict(ops[0].Type == "member" ? "email: already exists" : "id: already exists");
             return OperationResult<BatchResult>.Ok(Results(errors, prepared));
         }
         catch (DocumentMissingException)
@@ -498,7 +498,6 @@ public sealed class BatchService
     private async Task<Prepared> PrepareAsync(Caller caller, List<Op> ops, PlatformError?[] errors, CancellationToken cancellationToken)
     {
         var prepared = new Prepared();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         WorkspaceDocument? workspace = null;
         ListDocument? list = null;
         if (ops[0].Type is "list" or "item")
@@ -531,7 +530,7 @@ public sealed class BatchService
 
         foreach (var op in ops)
         {
-            var error = await CheckAsync(caller, op, workspace, list, names, prepared, cancellationToken).ConfigureAwait(false);
+            var error = await CheckAsync(caller, op, workspace, list, prepared, cancellationToken).ConfigureAwait(false);
             if (error is not null)
             {
                 errors[op.Index] = error;
@@ -541,14 +540,9 @@ public sealed class BatchService
         return prepared;
     }
 
-    private async Task<PlatformError?> CheckAsync(Caller caller, Op op, WorkspaceDocument? workspace, ListDocument? list, HashSet<string> names, Prepared prepared, CancellationToken cancellationToken)
+    private async Task<PlatformError?> CheckAsync(Caller caller, Op op, WorkspaceDocument? workspace, ListDocument? list, Prepared prepared, CancellationToken cancellationToken)
     {
         if (op.Type == "member" && !caller.IsTenantOwner)
-        {
-            return PlatformError.NotAllowed;
-        }
-
-        if (op.Type == "workspace" && op.Action is "delete" or "upsert" && op.WorkspaceId is null && !caller.IsTenantOwner)
         {
             return PlatformError.NotAllowed;
         }
@@ -566,8 +560,8 @@ public sealed class BatchService
         return op.Type switch
         {
             "member" => await CheckMemberAsync(caller, op, prepared, cancellationToken).ConfigureAwait(false),
-            "workspace" => await CheckWorkspaceAsync(caller, op, names, prepared, cancellationToken).ConfigureAwait(false),
-            "list" => await CheckListAsync(caller, op, workspace!, names, prepared, cancellationToken).ConfigureAwait(false),
+            "workspace" => await CheckWorkspaceAsync(caller, op, prepared, cancellationToken).ConfigureAwait(false),
+            "list" => await CheckListAsync(caller, op, workspace!, prepared, cancellationToken).ConfigureAwait(false),
             _ => await CheckItemAsync(caller, op, workspace!, list!, prepared, cancellationToken).ConfigureAwait(false),
         };
     }
@@ -579,7 +573,7 @@ public sealed class BatchService
             return PlatformError.BadRequest(emailError);
         }
 
-        if (EmailRules.Same(email, caller.Member.Email) && (op.Action == "delete" || (op.Action == "upsert" && op.HasFlag)))
+        if (EmailRules.Same(email, caller.Member.Id) && (op.Action == "delete" || (op.Action == "upsert" && op.HasFlag)))
         {
             return PlatformError.NotAllowedOnYourself;
         }
@@ -592,7 +586,7 @@ public sealed class BatchService
                 return PlatformError.NotFound;
             }
 
-            prepared.Bodies[op.Index] = Body(new MemberResult(existing.Id, existing.Email, existing.IsTenantOwner, existing.InvitationSent));
+            prepared.Bodies[op.Index] = Body(new MemberResult(existing.Id, existing.IsTenantOwner, existing.InvitationSent));
             return null;
         }
 
@@ -616,7 +610,7 @@ public sealed class BatchService
             var (member, token) = NewMember(caller.Tenant.Id, email, op.HasFlag && op.Flag);
             prepared.Changes.Add(new BatchChange { Action = "create", Member = member });
             prepared.Audits.Add(Audit(caller, AuditActions.MemberAdded, ("tenantId", caller.Tenant.Id), ("memberId", member.Id)));
-            prepared.Bodies[op.Index] = Body(new MemberResult(member.Id, member.Email, member.IsTenantOwner, false, token));
+            prepared.Bodies[op.Index] = Body(new MemberResult(member.Id, member.IsTenantOwner, false, token));
             return null;
         }
 
@@ -629,19 +623,46 @@ public sealed class BatchService
             prepared.NoteWrite(op.Index);
         }
 
-        prepared.Bodies[op.Index] = Body(new MemberResult(existing.Id, existing.Email, op.HasFlag ? op.Flag : existing.IsTenantOwner, existing.InvitationSent));
+        prepared.Bodies[op.Index] = Body(new MemberResult(existing.Id, op.HasFlag ? op.Flag : existing.IsTenantOwner, existing.InvitationSent));
         return null;
     }
 
-    private async Task<PlatformError?> CheckWorkspaceAsync(Caller caller, Op op, HashSet<string> names, Prepared prepared, CancellationToken cancellationToken)
+    private async Task<PlatformError?> CheckWorkspaceAsync(Caller caller, Op op, Prepared prepared, CancellationToken cancellationToken)
     {
         if (op.ValueError is not null)
         {
             return PlatformError.BadRequest(op.ValueError);
         }
 
-        if (op.Action == "upsert" && op.WorkspaceId is null)
+        if (op.Action == "upsert" && op.WorkspaceId is not null && !ResourceIdRules.IsValid(op.WorkspaceId))
         {
+            return PlatformError.BadRequest("id: invalid");
+        }
+
+        WorkspaceDocument? stored = null;
+        if (op.WorkspaceId is not null)
+        {
+            stored = await _workspaces.GetAsync(caller.Tenant.Id, op.WorkspaceId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var create = op.Action == "upsert" && (op.WorkspaceId is null || stored is null);
+        if (op.Action == "upsert" && stored is not null && stored.DeletedAt is not null)
+        {
+            return PlatformError.Conflict("id: already exists");
+        }
+
+        if (create)
+        {
+            if (!caller.IsTenantOwner)
+            {
+                return PlatformError.NotAllowed;
+            }
+
+            if (!op.NameSpecified)
+            {
+                return PlatformError.BadRequest("operations[" + op.Index.ToString(CultureInfo.InvariantCulture) + "].name: required");
+            }
+
             if (!NameRules.TryNormalizeName(op.Name, out var name, out var createNameError))
             {
                 return PlatformError.BadRequest(createNameError);
@@ -653,15 +674,10 @@ public sealed class BatchService
                 return PlatformError.BadRequest(createDescriptionError);
             }
 
-            if (!names.Add(name) || await _workspaces.NameExistsAsync(caller.Tenant.Id, name, null, cancellationToken).ConfigureAwait(false))
-            {
-                return PlatformError.Conflict("name: already exists");
-            }
-
             var now = _clock.UtcNow;
             var workspace = new WorkspaceDocument
             {
-                Id = PlatformSupport.NewId(),
+                Id = op.WorkspaceId ?? PlatformSupport.NewId(),
                 TenantId = caller.Tenant.Id,
                 Name = name,
                 Description = description,
@@ -671,10 +687,10 @@ public sealed class BatchService
             prepared.Changes.Add(new BatchChange { Action = "create", Workspace = workspace });
             prepared.Audits.Add(Audit(caller, AuditActions.WorkspaceCreated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspace.Id)));
             prepared.Bodies[op.Index] = Body(new WorkspaceCreatedResult(workspace.Id, workspace.Name, workspace.Description, []));
+            prepared.NoteWrite(op.Index);
             return null;
         }
 
-        var stored = await _workspaces.GetAsync(caller.Tenant.Id, op.WorkspaceId!, cancellationToken).ConfigureAwait(false);
         if (stored is null || stored.DeletedAt is not null || !caller.CanSee(op.WorkspaceId!))
         {
             return PlatformError.NotFound;
@@ -715,11 +731,6 @@ public sealed class BatchService
             return PlatformError.BadRequest(descriptionError);
         }
 
-        if (!string.Equals(nextName, stored.Name, StringComparison.Ordinal) && (!names.Add(nextName) || await _workspaces.NameExistsAsync(caller.Tenant.Id, nextName, stored.Id, cancellationToken).ConfigureAwait(false)))
-        {
-            return PlatformError.Conflict("name: already exists");
-        }
-
         if (nextName != stored.Name || nextDescription != stored.Description)
         {
             stored.Name = nextName;
@@ -745,18 +756,45 @@ public sealed class BatchService
         return null;
     }
 
-    private async Task<PlatformError?> CheckListAsync(Caller caller, Op op, WorkspaceDocument workspace, HashSet<string> names, Prepared prepared, CancellationToken cancellationToken)
+    private async Task<PlatformError?> CheckListAsync(Caller caller, Op op, WorkspaceDocument workspace, Prepared prepared, CancellationToken cancellationToken)
     {
         if (op.ValueError is not null)
         {
             return PlatformError.BadRequest(op.ValueError);
         }
 
-        if (op.Action == "upsert" && op.ListId is null)
+        if (op.Action == "upsert" && op.ListId is not null && !ResourceIdRules.IsValid(op.ListId))
+        {
+            return PlatformError.BadRequest("id: invalid");
+        }
+
+        ListDocument? stored = null;
+        if (op.ListId is not null)
+        {
+            stored = await _lists.GetAsync(caller.Tenant.Id, workspace.Id, op.ListId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var create = op.Action == "upsert" && (op.ListId is null || stored is null);
+        if (op.Action == "upsert" && stored is not null && stored.DeletedAt is not null)
+        {
+            return PlatformError.Conflict("id: already exists");
+        }
+
+        if (create)
         {
             if (Permissions.AuthorizeWorkspace(caller, workspace.Id, PlatformAction.CreateList, null, null, null) is { } denied)
             {
                 return denied;
+            }
+
+            if (!op.NameSpecified)
+            {
+                return PlatformError.BadRequest("operations[" + op.Index.ToString(CultureInfo.InvariantCulture) + "].name: required");
+            }
+
+            if (op.SchemaJson is null)
+            {
+                return PlatformError.BadRequest("operations[" + op.Index.ToString(CultureInfo.InvariantCulture) + "].schema: required");
             }
 
             if (!NameRules.TryNormalizeName(op.Name, out var name, out var createNameError))
@@ -770,25 +808,20 @@ public sealed class BatchService
                 return PlatformError.BadRequest(createDescriptionError);
             }
 
-            if (!_schemas.TryValidateSchema(op.SchemaJson!, out var schemaError))
+            if (!_schemas.TryValidateSchema(op.SchemaJson, out var schemaError))
             {
                 return PlatformError.BadRequest(schemaError);
-            }
-
-            if (!names.Add(name) || await _lists.NameExistsAsync(caller.Tenant.Id, workspace.Id, name, null, cancellationToken).ConfigureAwait(false))
-            {
-                return PlatformError.Conflict("name: already exists");
             }
 
             var now = _clock.UtcNow;
             var created = new ListDocument
             {
-                Id = PlatformSupport.NewId(),
+                Id = op.ListId ?? PlatformSupport.NewId(),
                 TenantId = caller.Tenant.Id,
                 WorkspaceId = workspace.Id,
                 Name = name,
                 Description = description,
-                Schema = op.SchemaJson!,
+                Schema = op.SchemaJson,
                 SchemaVersion = 1,
                 Created = now,
                 Updated = now,
@@ -796,10 +829,10 @@ public sealed class BatchService
             prepared.Changes.Add(new BatchChange { Action = "create", List = created });
             prepared.Audits.Add(Audit(caller, AuditActions.ListCreated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspace.Id), ("listId", created.Id)));
             prepared.Bodies[op.Index] = Body(new ListView(created.Id, created.Name, 1, created.Description));
+            prepared.NoteWrite(op.Index);
             return null;
         }
 
-        var stored = await _lists.GetAsync(caller.Tenant.Id, workspace.Id, op.ListId!, cancellationToken).ConfigureAwait(false);
         if (stored is null || stored.DeletedAt is not null)
         {
             return PlatformError.NotFound;
@@ -846,11 +879,6 @@ public sealed class BatchService
                 return PlatformError.BadRequest(nameError);
             }
 
-            if (!string.Equals(name, stored.Name, StringComparison.Ordinal) && (!names.Add(name) || await _lists.NameExistsAsync(caller.Tenant.Id, workspace.Id, name, stored.Id, cancellationToken).ConfigureAwait(false)))
-            {
-                return PlatformError.Conflict("name: already exists");
-            }
-
             if (name != stored.Name)
             {
                 stored.Name = name;
@@ -874,11 +902,6 @@ public sealed class BatchService
 
         if (op.SchemaJson is not null)
         {
-            if (Permissions.AuthorizeWorkspace(caller, workspace.Id, PlatformAction.UpdateSchema, null, null, null) is { } schemaDenied)
-            {
-                return schemaDenied;
-            }
-
             if (!_schemas.TryValidateSchema(op.SchemaJson, out var schemaError))
             {
                 return PlatformError.BadRequest(schemaError);
@@ -1048,7 +1071,7 @@ public sealed class BatchService
                 if (intent.Action == "replace")
                 {
                     member.IsTenantOwner = intent.Flag;
-                    prepared.Bodies[intent.Index] = Body(new MemberResult(member.Id, member.Email, member.IsTenantOwner, member.InvitationSent));
+                    prepared.Bodies[intent.Index] = Body(new MemberResult(member.Id, member.IsTenantOwner, member.InvitationSent));
                 }
 
                 writes.Add(new BatchChange { Action = intent.Action, Member = member });
@@ -1162,14 +1185,13 @@ public sealed class BatchService
 
     private (MemberDocument Member, string Token) NewMember(string tenantId, string email, bool isTenantOwner)
     {
-        var id = PlatformSupport.NewId();
+        var id = EmailRules.ToId(email);
         var issued = _tokens.Issue(tenantId, id);
         var now = _clock.UtcNow;
         return (new MemberDocument
         {
             Id = id,
             TenantId = tenantId,
-            Email = email,
             TokenHash = issued.Hash,
             TokenEncrypted = issued.Encrypted,
             IsTenantOwner = isTenantOwner,

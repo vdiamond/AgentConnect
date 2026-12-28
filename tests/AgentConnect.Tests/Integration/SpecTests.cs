@@ -36,6 +36,8 @@ public sealed class SpecTests
         var email = "ann-" + Guid.NewGuid().ToString("N")[..8] + "@example.com";
         var added = await _session.SendAsync(HttpMethod.Post, "/members", new { email }, first.Token);
         Assert.Equal(200, added.Status);
+        Assert.Equal(email, Json(added.Body).GetProperty("email").GetString());
+        Assert.False(Json(added.Body).TryGetProperty("id", out _));
         var token = Json(added.Body).GetProperty("token").GetString();
         Assert.False(string.IsNullOrEmpty(token));
         Assert.Equal(200, (await _session.SendAsync(HttpMethod.Get, "/workspaces", null, token)).Status);
@@ -219,12 +221,12 @@ public sealed class SpecTests
         await AssertListedAsync(reader, w1, mcpLists, listId, "Tasks", "Work");
         await AssertListedAsync(reader, w1, mcpLists, notesId, "Notes", null);
         Assert.Equal([1, 2], mcpLists.GetProperty("lists").EnumerateArray().Select(item => item.GetProperty("row").GetInt32()).Order().ToArray());
-        var schema = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + w1 + "/lists/" + listId + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
+        var schema = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + w1 + "/lists/" + listId, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
         Assert.Equal(200, schema.Status);
         Assert.Equal(2, Json(schema.Body).GetProperty("schemaVersion").GetInt32());
-        var badSchema = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + w1 + "/lists/" + listId + "/schema", JsonDocument.Parse("""{"properties":[{"name":"n","type":"Nope"}]}""").RootElement, owner.Token);
+        var badSchema = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + w1 + "/lists/" + listId, new { schema = JsonDocument.Parse("""{"properties":[{"name":"n","type":"Nope"}]}""").RootElement }, owner.Token);
         Assert.Equal(400, badSchema.Status);
-        Assert.Equal(2, Json(await Body(HttpMethod.Get, "/workspaces/" + w1 + "/lists/" + listId + "/schema", reader)).GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(2, Json(await Body(HttpMethod.Get, "/workspaces/" + w1 + "/lists/" + listId, reader)).GetProperty("schemaVersion").GetInt32());
 
         var renamed = await _session.ToolAsync(owner.Token, "update_workspace", new Dictionary<string, object?> { ["workspaceId"] = w1, ["name"] = "W1b", ["description"] = "Notes" });
         Assert.False(renamed.IsError);
@@ -267,7 +269,7 @@ public sealed class SpecTests
         Assert.Equal("title: expected String, found Number", Error(bad.Body));
         Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items/bad", null, owner.Token)).Status);
 
-        await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
+        await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
         var rewritten = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/items/task-1", item, owner.Token);
         Assert.Equal(2, Json(rewritten.Body).GetProperty("schemaVersion").GetInt32());
         var read = Json(await Body(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items/task-1", owner.Token));
@@ -324,7 +326,7 @@ public sealed class SpecTests
     private async Task<MemberDocument> MemberAsync(string tenantId, string email)
     {
         var page = await _session.Platform.Database.ListAsync(tenantId, 100, null, CancellationToken.None);
-        return page.Items.Single(member => EmailRules.Same(member.Email, email));
+        return page.Items.Single(member => EmailRules.Same(member.Id, email));
     }
 
     private async Task<Caller> CallerAsync(string tenantId, string email)
@@ -348,7 +350,7 @@ public sealed class SpecTests
             Assert.Equal(description, entry.GetProperty("description").GetString());
         }
 
-        var schema = Json(await Body(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId + "/schema", token));
+        var schema = Json(await Body(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId, token));
         Assert.Equal(schema.GetProperty("schemaVersion").GetInt32(), entry.GetProperty("schemaVersion").GetInt32());
         Assert.True(JsonElement.DeepEquals(schema.GetProperty("schema"), entry.GetProperty("schema")));
     }

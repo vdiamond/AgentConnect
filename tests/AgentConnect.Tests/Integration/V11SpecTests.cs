@@ -62,7 +62,7 @@ public sealed class V11SpecTests
         var tasksId = Json(tasks.Body).GetProperty("id").GetString()!;
         var notesId = Json(notes.Text).GetProperty("id").GetString()!;
 
-        var updated = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + pair + "/lists/" + tasksId + "/schema", JsonDocument.Parse(SchemaUpdated).RootElement, owner.Token);
+        var updated = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + pair + "/lists/" + tasksId, new { schema = JsonDocument.Parse(SchemaUpdated).RootElement }, owner.Token);
         Assert.Equal(200, updated.Status);
         Assert.Equal(2, Json(updated.Body).GetProperty("schemaVersion").GetInt32());
 
@@ -79,7 +79,7 @@ public sealed class V11SpecTests
         Assert.False(JsonElement.DeepEquals(Entry(rest, tasksId).GetProperty("schema"), Entry(rest, notesId).GetProperty("schema")));
         using (var expected = JsonDocument.Parse(SchemaUpdated))
         {
-            var schema = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + pair + "/lists/" + tasksId + "/schema", null, owner.Token)).Body);
+            var schema = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + pair + "/lists/" + tasksId, null, owner.Token)).Body);
             Assert.True(JsonElement.DeepEquals(expected.RootElement, schema.GetProperty("schema")));
             Assert.True(JsonElement.DeepEquals(expected.RootElement, Entry(mcpBody, tasksId).GetProperty("schema")));
         }
@@ -284,12 +284,12 @@ public sealed class V11SpecTests
 
             await AssertSnapshotAsync(database, tenantId, workspace, list, before);
 
-            var schema = await SendRawAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema/", null, token, null);
-            Assert.Equal(200, schema.Status);
-            var plainSchema = await SendAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, null, token);
+            var schema = await SendRawAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/", null, token, null);
+            Assert.Equal(400, schema.Status);
+            Assert.Equal("itemId: invalid", Error(schema.Body));
+            var plainSchema = await SendAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, null, token);
             Assert.Equal(200, plainSchema.Status);
-            Assert.True(JsonElement.DeepEquals(Json(plainSchema.Body).GetProperty("schema"), Json(schema.Body).GetProperty("schema")));
-            Assert.Equal(before.SchemaVersion, Json(schema.Body).GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(before.SchemaVersion, Json(plainSchema.Body).GetProperty("schemaVersion").GetInt32());
 
             var lists = await SendRawAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/", null, token, null);
             Assert.Equal(200, lists.Status);
@@ -333,7 +333,7 @@ public sealed class V11SpecTests
             Assert.Equal(200, patched.Status);
             Assert.False(Json(patched.Body).TryGetProperty("schema", out _));
             Assert.Equal("Tasks", Json(patched.Body).GetProperty("name").GetString());
-            var replaced = await SendRawAsync(client, HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", SchemaUpdated, token, null);
+            var replaced = await SendRawAsync(client, HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, "{\"schema\":" + SchemaUpdated + "}", token, null);
             Assert.Equal(200, replaced.Status);
             Assert.Equal(before.SchemaVersion + 1, Json(replaced.Body).GetProperty("schemaVersion").GetInt32());
 
@@ -381,12 +381,12 @@ public sealed class V11SpecTests
         }
 
         var id = entry.GetProperty("id").GetString()!;
-        var schemaResponse = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + id + "/schema", null, token);
+        var schemaResponse = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + id, null, token);
         Assert.Equal(200, schemaResponse.Status);
         var schema = Json(schemaResponse.Body);
         Assert.Equal(schema.GetProperty("schemaVersion").GetInt32(), entry.GetProperty("schemaVersion").GetInt32());
         Assert.True(JsonElement.DeepEquals(schema.GetProperty("schema"), entry.GetProperty("schema")));
-        var mcp = await _session.ToolAsync(token, "get_schema", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = id });
+        var mcp = await _session.ToolAsync(token, "get_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = id });
         Assert.False(mcp.IsError);
         Assert.True(JsonElement.DeepEquals(schema.GetProperty("schema"), Json(mcp.Text).GetProperty("schema")));
         var names = entry.EnumerateObject().Select(property => property.Name).ToArray();

@@ -96,7 +96,7 @@ public sealed class MoreSpecTests
 
         var writeToken = Session.TokenFrom(_session.Platform.Email.For(fresh).Last().Body);
         Assert.Equal(200, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists", null, writeToken)).Status);
-        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId + "/schema", null, writeToken)).Status);
+        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId, null, writeToken)).Status);
         Assert.Equal(200, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + listId + "/items/i1", null, writeToken)).Status);
         Assert.Equal(403, (await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + listId, new { name = "Renamed" }, writeToken)).Status);
         Assert.Equal(200, (await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + listId, new { name = "Renamed" }, owner.Token)).Status);
@@ -107,7 +107,7 @@ public sealed class MoreSpecTests
         var revoked = await _session.ToolAsync(owner.Token, "revoke_workspace_access", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["email"] = known });
         Assert.False(revoked.IsError);
 
-        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + listId + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token)).Status);
+        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + listId, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Status);
         await PutItem(owner.Token, workspace, listId, "i3", """{"title":"Plan sprint","status":"open","priority":5,"due":"2026-12-10T09:00:00Z","done":false}""");
         var bareUrl = "/workspaces/" + workspace + "/lists/" + listId + "/items?shape=full&schemaVersion=" + Uri.EscapeDataString("""{"eq":3}""");
         var bareVersion = await _session.SendAsync(HttpMethod.Get, bareUrl, null, owner.Token);
@@ -142,14 +142,17 @@ public sealed class MoreSpecTests
         var other = await _session.CreateTenantAsync("Other");
         var workspace = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces", new { name = "Ops", members = new[] { new { email = owner.Email, role = "WorkspaceOwner" } } }, owner.Token)).Body).GetProperty("id").GetString()!;
         var duplicate = await _session.SendAsync(HttpMethod.Post, "/workspaces", new { name = "ops" }, owner.Token);
-        Assert.Equal(409, duplicate.Status);
+        Assert.Equal(200, duplicate.Status);
+        Assert.NotEqual(workspace, Json(duplicate.Body).GetProperty("id").GetString());
         var longName = await _session.SendAsync(HttpMethod.Post, "/workspaces", new { name = new string('a', 101) }, owner.Token);
         Assert.Equal(400, longName.Status);
         Assert.Equal("name: invalid length", Error(longName.Body));
         var listId = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "Tasks", description = new string('d', 1001), schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Body).GetProperty("error").GetString();
         Assert.Equal("description: invalid length", listId);
         var list = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "Tasks", schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Body).GetProperty("id").GetString()!;
-        Assert.Equal(409, (await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "tasks", schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Status);
+        var secondList = await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "tasks", schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
+        Assert.Equal(200, secondList.Status);
+        Assert.NotEqual(list, Json(secondList.Body).GetProperty("id").GetString());
 
         for (var index = 0; index < 250; index++)
         {
@@ -244,7 +247,7 @@ public sealed class MoreSpecTests
         var loose = """{"properties":[{"name":"title","type":"String","required":true}]}""";
         var list = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "Loose", schema = JsonDocument.Parse(loose).RootElement }, owner.Token)).Body).GetProperty("id").GetString()!;
         await PutItem(owner.Token, workspace, list, "i5", "{\"title\":\"old\"}");
-        await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
+        await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
         var filtered = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items?shape=ids&query=" + Uri.EscapeDataString("""{"where":[{"path":"priority","op":"ge","value":0}]}"""), null, owner.Token);
         Assert.Equal(200, filtered.Status);
         Assert.DoesNotContain("i5", filtered.Body, StringComparison.Ordinal);
@@ -271,7 +274,7 @@ public sealed class MoreSpecTests
         }
 
         var raced = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items/raced", null, owner.Token)).Body);
-        var current = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32();
+        var current = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32();
         Assert.True(raced.GetProperty("schemaVersion").GetInt32() < current);
 
         var big = new string('x', 2_200_000);
@@ -363,7 +366,7 @@ public sealed class MoreSpecTests
         await Expect(wo, HttpMethod.Patch, "/workspaces/" + workspace, new { name = "Ops2" }, 200);
         await Expect(owner.Token, HttpMethod.Patch, "/workspaces/" + workspace, new { description = "no" }, 403);
         await Expect(ww, HttpMethod.Get, "/workspaces/" + workspace + "/lists", null, 200);
-        await Expect(wr, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, 200);
+        await Expect(wr, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, 200);
         await Expect(owner.Token, HttpMethod.Get, "/workspaces/" + workspace + "/lists", null, 403);
         await Expect(none, HttpMethod.Get, "/workspaces/" + workspace + "/lists", null, 404);
         await Expect(ww, HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/items/item", new { title = "t2", status = "open", priority = 1, due = "2026-11-25T00:00:00Z", done = false }, 200);
@@ -383,7 +386,7 @@ public sealed class MoreSpecTests
         var loose = """{"properties":[{"name":"title","type":"String","required":true}]}""";
         var list = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "Loose", schema = JsonDocument.Parse(loose).RootElement }, owner.Token)).Body).GetProperty("id").GetString()!;
         await PutItem(owner.Token, workspace, list, "old", "{\"title\":\"kept\"}");
-        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token)).Status);
+        Assert.Equal(200, (await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Status);
         var read = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/items/old", null, owner.Token)).Body);
         Assert.Equal(1, read.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("kept", read.GetProperty("data").GetProperty("title").GetString());
@@ -543,7 +546,7 @@ public sealed class MoreSpecTests
         Assert.True(created.IsError);
         Assert.Equal("$: expected Object, found Array", created.Text);
         var list = Json((await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", new { name = "Tasks", schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token)).Body).GetProperty("id").GetString()!;
-        var replaced = await _session.ToolAsync(owner.Token, "update_schema", new Dictionary<string, object?>
+        var replaced = await _session.ToolAsync(owner.Token, "update_list", new Dictionary<string, object?>
         {
             ["workspaceId"] = workspace,
             ["listId"] = list,

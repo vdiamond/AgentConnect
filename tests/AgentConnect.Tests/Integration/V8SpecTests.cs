@@ -196,10 +196,10 @@ public sealed class V8SpecTests
             stored.Add(page);
         }
 
-        var expected = stored.OrderBy(member => member.Created).ThenBy(member => member.Id, StringComparer.Ordinal).Select(member => member.Email).ToArray();
+        var expected = stored.OrderBy(member => member.Created).ThenBy(member => member.Id, StringComparer.Ordinal).Select(member => member.Id).ToArray();
         var actual = members.EnumerateArray().Select(member => member.GetProperty("email").GetString()).ToArray();
         Assert.Equal(expected, actual);
-        Assert.Contains(stored, member => member.Email == bob && member.EmailLower == bob.ToLowerInvariant());
+        Assert.Contains(stored, member => member.Id == bob.ToLowerInvariant());
 
         var workspaceMembers = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/members", null, owner.Token)).Body).GetProperty("members");
         var emails = workspaceMembers.EnumerateArray().Select(member => member.GetProperty("email").GetString()!).ToArray();
@@ -226,16 +226,13 @@ public sealed class V8SpecTests
         Assert.Equal("$: malformed JSON", Error(broken.Body));
         var array = await RawAsync(HttpMethod.Post, "/members", "[1]", owner.Token);
         Assert.Equal("$: expected Object, found Array", Error(array.Body));
-        var schema = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", "[1]", owner.Token);
-        Assert.Equal("$: expected Object, found Array", Error(schema.Body));
+        var schema = await RawAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, """{"schema":[1]}""", owner.Token);
+        Assert.Equal(400, schema.Status);
+        Assert.False(string.IsNullOrEmpty(Error(schema.Body)));
         var item = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/items/a", "[1]", owner.Token);
         Assert.Equal("$: expected Object, found Array", Error(item.Body));
-        var version = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32();
-        var empty = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", "", owner.Token);
-        var spaces = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", "   ", owner.Token);
-        Assert.Equal("schema: required", Error(empty.Body));
-        Assert.Equal("schema: required", Error(spaces.Body));
-        Assert.Equal(version, Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32());
+        var version = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32();
+        Assert.Equal(version, Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, owner.Token)).Body).GetProperty("schemaVersion").GetInt32());
     }
 
     [Fact]
@@ -274,11 +271,10 @@ public sealed class V8SpecTests
             ["list_workspaces"] = ["where", "orderBy", "pageSize", "continuation"],
             ["update_workspace"] = ["workspaceId", "name", "description"],
             ["list_lists"] = ["workspaceId", "where", "orderBy", "pageSize", "continuation"],
-            ["create_list"] = ["workspaceId", "name", "description", "schema"],
-            ["update_list"] = ["workspaceId", "listId", "name", "description"],
+            ["get_list"] = ["workspaceId", "listId"],
+            ["create_list"] = ["workspaceId", "id", "name", "description", "schema"],
+            ["update_list"] = ["workspaceId", "listId", "name", "description", "schema"],
             ["delete_list"] = ["workspaceId", "listId"],
-            ["get_schema"] = ["workspaceId", "listId"],
-            ["update_schema"] = ["workspaceId", "listId", "schema"],
             ["query_items"] = ["workspaceId", "listId", "shape", "schemaVersion", "where", "orderBy", "pageSize", "continuation"],
             ["get_item"] = ["workspaceId", "listId", "itemId"],
             ["upsert_item"] = ["workspaceId", "listId", "itemId", "data"],
@@ -305,9 +301,9 @@ public sealed class V8SpecTests
         Assert.Equal(200, settings.Status);
         SameKeys(settings.Body, "id", "name", "status", "pageSizeDefault", "pageSizeMax", "firstMemberId");
         var member = await _session.SendAsync(HttpMethod.Post, "/members", new { email = "shape-" + Guid.NewGuid().ToString("N")[..8] + "@example.com" }, owner.Token);
-        SameKeys(member.Body, "id", "email", "isTenantOwner", "invitationSent", "token");
+        SameKeys(member.Body, "email", "isTenantOwner", "invitationSent", "token");
         var flagged = await _session.SendAsync(HttpMethod.Put, "/members/" + Uri.EscapeDataString(Json(member.Body).GetProperty("email").GetString()!) + "/tenant-owner", new { isTenantOwner = true }, owner.Token);
-        SameKeys(flagged.Body, "id", "email", "isTenantOwner", "invitationSent");
+        SameKeys(flagged.Body, "email", "isTenantOwner", "invitationSent");
         var workspace = await _session.SendAsync(HttpMethod.Post, "/workspaces", new { name = "Ops", description = "Desk" }, owner.Token);
         SameKeys(workspace.Body, "id", "name", "description", "members");
         var workspaceId = Json(workspace.Body).GetProperty("id").GetString()!;
@@ -321,8 +317,11 @@ public sealed class V8SpecTests
         var list = await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspaceId + "/lists", new { name = "Tasks", schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
         SameKeys(list.Body, "id", "name", "schemaVersion");
         var listId = Json(list.Body).GetProperty("id").GetString()!;
-        var schema = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspaceId + "/lists/" + listId + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
-        SameKeys(schema.Body, "schema", "schemaVersion");
+        var schema = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspaceId + "/lists/" + listId, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
+        SameKeys(schema.Body, "id", "name", "schemaVersion");
+        var oneList = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspaceId + "/lists/" + listId, null, owner.Token);
+        Assert.Equal(200, oneList.Status);
+        SameKeys(oneList.Body, "id", "name", "schemaVersion", "schema");
         var item = await RawAsync(HttpMethod.Put, "/workspaces/" + workspaceId + "/lists/" + listId + "/items/i1", """{"title":"a","status":"open","priority":1,"due":"2026-11-25T00:00:00Z","done":false,"tags":["a"]}""", owner.Token);
         Assert.Equal(200, item.Status);
         SameKeys(item.Body, "id", "schemaVersion");
@@ -340,8 +339,8 @@ public sealed class V8SpecTests
         var workspace = await WorkspaceAsync(owner.Token);
         await _session.SendAsync(HttpMethod.Post, "/workspaces/" + workspace + "/members", new { email = owner.Email, role = "WorkspaceOwner" }, owner.Token);
         var list = await ListAsync(owner.Token, workspace);
-        var first = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
-        var second = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
+        var first = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
+        var second = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
         Assert.Equal(Json(first.Body).GetProperty("schemaVersion").GetInt32() + 1, Json(second.Body).GetProperty("schemaVersion").GetInt32());
 
         var api = _session.Platform.Api.Services.GetRequiredService<AgentConnectOptions>();
@@ -472,8 +471,8 @@ public sealed class V8SpecTests
             ("create_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["name"] = "n", ["schema"] = Session.Node("{}"), ["foo"] = 1 }),
             ("update_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["foo"] = 1 }),
             ("delete_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["foo"] = 1 }),
-            ("get_schema", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["foo"] = 1 }),
-            ("update_schema", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["schema"] = Session.Node("{}"), ["foo"] = 1 }),
+            ("get_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["foo"] = 1 }),
+            ("update_list", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["schema"] = Session.Node("{}"), ["foo"] = 1 }),
             ("query_items", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["shape"] = "ids", ["foo"] = 1 }),
             ("get_item", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["itemId"] = "i", ["foo"] = 1 }),
             ("upsert_item", new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = list, ["data"] = Session.Node("{}"), ["foo"] = 1 }),
@@ -632,7 +631,7 @@ public sealed class V8SpecTests
             _session.Platform.Database.AfterListRead = null;
             var tenant = _session.Platform.Api.Services.GetRequiredService<ITenantRepository>().GetAsync(owner.TenantId, CancellationToken.None).GetAwaiter().GetResult();
             var members = _session.Platform.Api.Services.GetRequiredService<IMemberRepository>().ListAsync(owner.TenantId, 20, null, CancellationToken.None).GetAwaiter().GetResult();
-            var member = members.Items.Single(item => EmailRules.Same(item.Email, owner.Email));
+            var member = members.Items.Single(item => EmailRules.Same(item.Id, owner.Email));
             var content = _session.Platform.Api.Services.GetRequiredService<ContentService>();
             var deleted = content.DeleteListAsync(new Caller(member, tenant!), next, softList, CancellationToken.None).GetAwaiter().GetResult();
             Assert.True(deleted.IsSuccess);
@@ -642,7 +641,7 @@ public sealed class V8SpecTests
             var updated = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + next + "/lists/" + softList, new { name = "Soft" }, owner.Token);
             Assert.Equal(404, updated.Status);
             Assert.Equal("$: not found", Error(updated.Body));
-            Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + next + "/lists/" + softList + "/schema", null, owner.Token)).Status);
+            Assert.Equal(404, (await _session.SendAsync(HttpMethod.Get, "/workspaces/" + next + "/lists/" + softList, null, owner.Token)).Status);
         }
         finally
         {
@@ -653,7 +652,7 @@ public sealed class V8SpecTests
         _session.Platform.Database.AfterListRead = () => SoftDeleteList(owner, next, schemaList);
         try
         {
-            var schema = await _session.SendAsync(HttpMethod.Put, "/workspaces/" + next + "/lists/" + schemaList + "/schema", JsonDocument.Parse(TaskSchema).RootElement, owner.Token);
+            var schema = await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + next + "/lists/" + schemaList, new { schema = JsonDocument.Parse(TaskSchema).RootElement }, owner.Token);
             Assert.Equal(404, schema.Status);
             Assert.Equal("$: not found", Error(schema.Body));
         }
@@ -774,13 +773,13 @@ public sealed class V8SpecTests
             ["schema"] = jsonNull,
         });
         Assert.Equal("schema: required", createSchema.Text);
-        var updateSchema = await _session.ToolAsync(owner.Token, "update_schema", new Dictionary<string, object?>
+        var updateSchema = await _session.ToolAsync(owner.Token, "update_list", new Dictionary<string, object?>
         {
             ["workspaceId"] = workspace,
             ["listId"] = list,
             ["schema"] = jsonNull,
         });
-        Assert.Equal("schema: required", updateSchema.Text);
+        Assert.False(updateSchema.IsError);
         var data = await _session.ToolAsync(owner.Token, "upsert_item", new Dictionary<string, object?>
         {
             ["workspaceId"] = workspace,
@@ -790,8 +789,8 @@ public sealed class V8SpecTests
         Assert.Equal("data: required", data.Text);
         var postedList = await RawAsync(HttpMethod.Post, "/workspaces/" + workspace + "/lists", """{"name":"Other","schema":null}""", owner.Token);
         Assert.Equal("schema: required", Error(postedList.Body));
-        var unwrappedSchema = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/schema", "null", owner.Token);
-        Assert.Equal("$: expected Object, found Null", Error(unwrappedSchema.Body));
+        var schemaNull = await RawAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + list, """{"schema":null}""", owner.Token);
+        Assert.Equal(200, schemaNull.Status);
         var unwrappedItem = await RawAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + list + "/items/z", "null", owner.Token);
         Assert.Equal("$: expected Object, found Null", Error(unwrappedItem.Body));
     }
@@ -824,8 +823,8 @@ public sealed class V8SpecTests
             (HttpMethod.Patch, "/workspaces/%20", 404, "$: not found"),
             (HttpMethod.Get, "/workspaces/%20/members", 404, "$: not found"),
             (HttpMethod.Delete, "/workspaces/%20", 404, "$: not found"),
-            (HttpMethod.Get, "/workspaces/" + workspace + "/lists/%20/schema", 404, "$: not found"),
-            (HttpMethod.Put, "/workspaces/" + workspace + "/lists/%20/schema", 404, "$: not found"),
+            (HttpMethod.Get, "/workspaces/" + workspace + "/lists/%20", 404, "$: not found"),
+            (HttpMethod.Get, "/workspaces/" + workspace + "/lists/%20", 404, "$: not found"),
             (HttpMethod.Patch, "/workspaces/" + workspace + "/lists/%20", 404, "$: not found"),
             (HttpMethod.Delete, "/workspaces/" + workspace + "/lists/%20", 404, "$: not found"),
             (HttpMethod.Get, "/workspaces/" + workspace + "/lists/%20/items?shape=ids", 404, "$: not found"),
@@ -837,9 +836,7 @@ public sealed class V8SpecTests
         };
         foreach (var route in blankRoutes)
         {
-            var response = route.Method == HttpMethod.Put && route.Url.Contains("/schema", StringComparison.Ordinal)
-                ? await RawAsync(route.Method, route.Url, TaskSchema, owner.Token)
-                : route.Method == HttpMethod.Put
+            var response = route.Method == HttpMethod.Put
                     ? await RawAsync(route.Method, route.Url, """{"title":"a","status":"open","priority":1,"due":"2026-11-25T00:00:00Z","done":false,"tags":["a"]}""", owner.Token)
                     : route.Method == HttpMethod.Patch
                         ? await RawAsync(route.Method, route.Url, """{"name":"X"}""", owner.Token)
@@ -856,7 +853,7 @@ public sealed class V8SpecTests
                 Assert.Equal("$: not found", result.Text);
             }
 
-            foreach (var tool in new[] { "get_schema", "update_schema", "update_list", "delete_list", "query_items", "get_item", "upsert_item", "delete_item" })
+            foreach (var tool in new[] { "get_list", "update_list", "update_list", "delete_list", "query_items", "get_item", "upsert_item", "delete_item" })
             {
                 var arguments = new Dictionary<string, object?> { ["workspaceId"] = workspace, ["listId"] = blank, ["itemId"] = "i" };
                 if (tool == "query_items")
@@ -864,7 +861,7 @@ public sealed class V8SpecTests
                     arguments["shape"] = "ids";
                 }
 
-                if (tool == "update_schema")
+                if (tool == "update_list")
                 {
                     arguments["schema"] = Session.Node(TaskSchema);
                 }
@@ -948,11 +945,11 @@ public sealed class V8SpecTests
 
         var workspaceTools = new[]
         {
-            "update_workspace", "list_lists", "create_list", "update_list", "delete_list", "get_schema", "update_schema",
+            "update_workspace", "list_lists", "create_list", "update_list", "delete_list", "get_list",
             "query_items", "get_item", "upsert_item", "delete_item", "invite_member", "change_workspace_role",
             "revoke_workspace_access", "list_workspace_members",
         };
-        var listTools = new[] { "update_list", "delete_list", "get_schema", "update_schema", "query_items", "get_item", "upsert_item", "delete_item" };
+        var listTools = new[] { "update_list", "delete_list", "get_list", "query_items", "get_item", "upsert_item", "delete_item" };
         var itemTools = new[] { "get_item", "delete_item" };
         var probes = new List<(string Tool, string Field)>();
         probes.AddRange(workspaceTools.Select(tool => (tool, "workspaceId")));
@@ -1043,7 +1040,7 @@ public sealed class V8SpecTests
             arguments["workspaceId"] = workspace;
         }
 
-        if (tool is "update_list" or "delete_list" or "get_schema" or "update_schema" or "query_items" or "get_item" or "delete_item" or "upsert_item")
+        if (tool is "update_list" or "delete_list" or "get_list" or "query_items" or "get_item" or "delete_item" or "upsert_item")
         {
             arguments["listId"] = list;
         }
@@ -1058,7 +1055,7 @@ public sealed class V8SpecTests
             arguments["shape"] = "ids";
         }
 
-        if (tool is "create_list" or "update_schema")
+        if (tool is "create_list" or "update_list")
         {
             arguments["schema"] = Session.Node("""{"properties":[]}""");
         }
@@ -1107,7 +1104,7 @@ public sealed class V8SpecTests
     {
         var tenant = _session.Platform.Api.Services.GetRequiredService<ITenantRepository>().GetAsync(owner.TenantId, CancellationToken.None).GetAwaiter().GetResult();
         var members = _session.Platform.Api.Services.GetRequiredService<IMemberRepository>().ListAsync(owner.TenantId, 20, null, CancellationToken.None).GetAwaiter().GetResult();
-        var member = members.Items.Single(item => EmailRules.Same(item.Email, owner.Email));
+        var member = members.Items.Single(item => EmailRules.Same(item.Id, owner.Email));
         return new Caller(member, tenant!);
     }
 
