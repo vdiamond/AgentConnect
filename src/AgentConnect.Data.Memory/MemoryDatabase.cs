@@ -154,20 +154,7 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     /// <inheritdoc />
     public Task<MemberDocument?> FindByEmailAsync(string tenantId, string email, CancellationToken cancellationToken)
     {
-        lock (_gate)
-        {
-            foreach (var member in _members.Values)
-            {
-                if (member.TenantId == tenantId && EmailRules.Same(member.Email, email))
-                {
-                    var clone = Clone(member);
-                    AfterMemberRead?.Invoke();
-                    return Task.FromResult<MemberDocument?>(clone);
-                }
-            }
-        }
-
-        return Task.FromResult<MemberDocument?>(null);
+        return GetAsync(tenantId, EmailRules.ToId(email.Trim()), cancellationToken);
     }
 
     /// <inheritdoc />
@@ -175,12 +162,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            member.StampKey();
-            if (_members.Values.Any(stored => stored.TenantId == member.TenantId && stored.Id != member.Id && stored.EmailLower == member.EmailLower))
-            {
-                throw new DuplicateValueException();
-            }
-
             Create(_members, Key(member.TenantId, member.Id), member);
         }
 
@@ -192,12 +173,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            member.StampKey();
-            if (_members.Values.Any(stored => stored.TenantId == member.TenantId && stored.Id != member.Id && stored.EmailLower == member.EmailLower))
-            {
-                throw new DuplicateValueException();
-            }
-
             Replace(_members, Key(member.TenantId, member.Id), member);
         }
 
@@ -234,10 +209,10 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
         lock (_gate)
         {
             var ordered = _members.Values.Where(member => member.TenantId == tenantId && member.WorkspaceRoles.ContainsKey(workspaceId))
-                .OrderBy(member => member.EmailLower, StringComparer.Ordinal)
+                .OrderBy(member => member.Id, StringComparer.Ordinal)
                 .ThenBy(member => member.Id, StringComparer.Ordinal)
                 .ToList();
-            return Task.FromResult(Page(ordered, pageSize, cursor, member => (0, member.EmailLower + "\n" + member.Id), Clone));
+            return Task.FromResult(Page(ordered, pageSize, cursor, member => (0, member.Id), Clone));
         }
     }
 
@@ -263,8 +238,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            workspace.StampKey();
-            EnsureWorkspaceName(workspace);
             Create(_workspaces, Key(workspace.TenantId, workspace.Id), workspace);
         }
 
@@ -276,8 +249,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            workspace.StampKey();
-            EnsureWorkspaceName(workspace);
             Replace(_workspaces, Key(workspace.TenantId, workspace.Id), workspace);
         }
 
@@ -309,16 +280,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     }
 
     /// <inheritdoc />
-    public Task<bool> NameExistsAsync(string tenantId, string name, string? exceptId, CancellationToken cancellationToken)
-    {
-        lock (_gate)
-        {
-            var exists = _workspaces.Values.Any(workspace => workspace.TenantId == tenantId && workspace.DeletedAt is null && workspace.Id != exceptId && NameRules.SameName(workspace.Name, name));
-            return Task.FromResult(exists);
-        }
-    }
-
-    /// <inheritdoc />
     public Task<ListDocument?> GetAsync(string tenantId, string workspaceId, string listId, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -339,8 +300,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            list.StampKey();
-            EnsureListName(list);
             Create(_lists, Key(list.TenantId, list.WorkspaceId, list.Id), list);
         }
 
@@ -352,8 +311,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
     {
         lock (_gate)
         {
-            list.StampKey();
-            EnsureListName(list);
             Replace(_lists, Key(list.TenantId, list.WorkspaceId, list.Id), list);
         }
 
@@ -381,16 +338,6 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
                 .ThenBy(list => list.Id, StringComparer.Ordinal)
                 .ToList();
             return Task.FromResult(Page(ordered, pageSize, cursor, list => (list.Updated.UtcTicks, list.Id), Clone));
-        }
-    }
-
-    /// <inheritdoc />
-    public Task<bool> NameExistsAsync(string tenantId, string workspaceId, string name, string? exceptId, CancellationToken cancellationToken)
-    {
-        lock (_gate)
-        {
-            var exists = _lists.Values.Any(list => list.TenantId == tenantId && list.WorkspaceId == workspaceId && list.DeletedAt is null && list.Id != exceptId && NameRules.SameName(list.Name, name));
-            return Task.FromResult(exists);
         }
     }
 
@@ -816,35 +763,14 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
         }
     }
 
-    private void EnsureWorkspaceName(WorkspaceDocument workspace)
-    {
-        if (workspace.DeletedAt is not null)
-        {
-            return;
-        }
-
-        if (_workspaces.Values.Any(stored => stored.TenantId == workspace.TenantId && stored.Id != workspace.Id && stored.DeletedAt is null && stored.NameKey == workspace.NameKey))
-        {
-            throw new DuplicateValueException();
-        }
-    }
-
-    private void EnsureListName(ListDocument list)
-    {
-        if (list.DeletedAt is not null)
-        {
-            return;
-        }
-
-        if (_lists.Values.Any(stored => stored.TenantId == list.TenantId && stored.WorkspaceId == list.WorkspaceId && stored.Id != list.Id && stored.DeletedAt is null && stored.NameKey == list.NameKey))
-        {
-            throw new DuplicateValueException();
-        }
-    }
-
     private static void Create<T>(Dictionary<string, T> store, string key, T incoming)
         where T : IConcurrencyDocument
     {
+        if (store.ContainsKey(key))
+        {
+            throw new DuplicateValueException();
+        }
+
         incoming.ETag = Guid.NewGuid().ToString("N");
         store[key] = Clone(incoming);
     }
@@ -895,8 +821,7 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
                 continue;
             }
 
-            member.StampKey();
-            if (_members.Values.Any(stored => stored.TenantId == member.TenantId && stored.Id != member.Id && stored.EmailLower == member.EmailLower))
+            if (change.Action == "create" && _members.ContainsKey(key))
             {
                 throw new DuplicateValueException();
             }
@@ -924,14 +849,16 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
                     throw new StorageConflictException();
                 }
 
-                workspace.StampKey();
                 workspace.ETag = Guid.NewGuid().ToString("N");
                 _workspaces[key] = Clone(workspace);
                 continue;
             }
 
-            workspace.StampKey();
-            EnsureWorkspaceName(workspace);
+            if (change.Action == "create" && _workspaces.ContainsKey(key))
+            {
+                throw new DuplicateValueException();
+            }
+
             if (change.Action == "replace" && (!_workspaces.TryGetValue(key, out var current) || !string.Equals(current.ETag, workspace.ETag, StringComparison.Ordinal)))
             {
                 throw new StorageConflictException();
@@ -955,14 +882,16 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
                     throw new StorageConflictException();
                 }
 
-                list.StampKey();
                 list.ETag = Guid.NewGuid().ToString("N");
                 _lists[key] = Clone(list);
                 continue;
             }
 
-            list.StampKey();
-            EnsureListName(list);
+            if (change.Action == "create" && _lists.ContainsKey(key))
+            {
+                throw new DuplicateValueException();
+            }
+
             if (change.Action == "replace" && (!_lists.TryGetValue(key, out var current) || !string.Equals(current.ETag, list.ETag, StringComparison.Ordinal)))
             {
                 throw new StorageConflictException();
@@ -1027,7 +956,7 @@ public sealed class MemoryDatabase : ITenantRepository, IMemberRepository, IWork
         return path switch
         {
             "id" => CatalogEngine.String(member.Id),
-            "email" => CatalogEngine.String(member.EmailLower),
+            "email" => CatalogEngine.String(member.Id),
             "isTenantOwner" => CatalogEngine.Boolean(member.IsTenantOwner),
             "invitationSent" => CatalogEngine.Boolean(member.InvitationSent),
             "created" => CatalogEngine.String(CatalogEngine.CanonicalTime(member.Created)),

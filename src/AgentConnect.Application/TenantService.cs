@@ -49,11 +49,15 @@ public sealed class TenantService
     /// <summary>
     /// Creates a tenant and its first TenantOwner, then sends the invitation. FR-1.
     /// </summary>
+    /// <param name="id">The caller-supplied id, or null to generate one.</param>
+    /// <param name="idSpecified">Whether a non-null id was sent.</param>
     /// <param name="name">The raw name.</param>
+    /// <param name="description">The raw description.</param>
+    /// <param name="descriptionSpecified">Whether a description was sent.</param>
     /// <param name="email">The raw email.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The tenant, or an error.</returns>
-    public async Task<OperationResult<TenantCreatedResult>> CreateAsync(string? name, string? email, CancellationToken cancellationToken)
+    public async Task<OperationResult<TenantCreatedResult>> CreateAsync(string? id, bool idSpecified, string? name, string? description, bool descriptionSpecified, string? email, CancellationToken cancellationToken)
     {
         if (name is null)
         {
@@ -63,6 +67,12 @@ public sealed class TenantService
         if (!NameRules.TryNormalizeName(name, out var tenantName, out var nameError))
         {
             return OperationResult<TenantCreatedResult>.Fail(PlatformError.BadRequest(nameError));
+        }
+
+        string? tenantDescription = null;
+        if (descriptionSpecified && !NameRules.TryNormalizeDescription(description, out tenantDescription, out var descriptionError))
+        {
+            return OperationResult<TenantCreatedResult>.Fail(PlatformError.BadRequest(descriptionError));
         }
 
         if (email is null)
@@ -75,11 +85,27 @@ public sealed class TenantService
             return OperationResult<TenantCreatedResult>.Fail(PlatformError.BadRequest(emailError));
         }
 
+        var tenantId = PlatformSupport.NewId();
+        if (idSpecified)
+        {
+            if (!ResourceIdRules.IsValid(id))
+            {
+                return OperationResult<TenantCreatedResult>.Fail(PlatformError.BadRequest("id: invalid"));
+            }
+
+            tenantId = id!;
+            if (await _tenants.GetAsync(tenantId, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return OperationResult<TenantCreatedResult>.Fail(PlatformError.Conflict("id: already exists"));
+            }
+        }
+
         var now = _clock.UtcNow;
         var tenant = new TenantDocument
         {
-            Id = PlatformSupport.NewId(),
+            Id = tenantId,
             Name = tenantName,
+            Description = tenantDescription,
             Status = TenantStatuses.Active,
             PageSizeDefault = PageRules.DefaultPageSize,
             PageSizeMax = PageRules.DefaultPageSizeMax,
@@ -88,7 +114,12 @@ public sealed class TenantService
         };
         var (member, token) = NewMember(tenant.Id, ownerEmail, isTenantOwner: true, now);
         tenant.FirstMemberId = member.Id;
-        await _tenants.CreateAsync(tenant, cancellationToken).ConfigureAwait(false);
+        var tenantDuplicate = await Unique.CreateAsync(ct => _tenants.CreateAsync(tenant, ct), "id: already exists", cancellationToken).ConfigureAwait(false);
+        if (tenantDuplicate is not null)
+        {
+            return OperationResult<TenantCreatedResult>.Fail(tenantDuplicate);
+        }
+
         var duplicate = await Unique.CreateAsync(ct => _members.CreateAsync(member, ct), "email: already exists", cancellationToken).ConfigureAwait(false);
         if (duplicate is not null)
         {
@@ -97,7 +128,7 @@ public sealed class TenantService
         Audit(PlatformSupport.PlatformOperator, AuditActions.TenantCreated, ("tenantId", tenant.Id));
         Audit(PlatformSupport.PlatformOperator, AuditActions.MemberAdded, ("tenantId", tenant.Id), ("memberId", member.Id));
         var sent = await SendInvitationAsync(member, tenant, "AgentConnect", null, null, cancellationToken).ConfigureAwait(false);
-        return OperationResult<TenantCreatedResult>.Ok(new TenantCreatedResult(tenant.Id, tenant.Name, tenant.Status, tenant.PageSizeDefault, tenant.PageSizeMax, member.Id, token, sent));
+        return OperationResult<TenantCreatedResult>.Ok(new TenantCreatedResult(tenant.Id, tenant.Name, tenant.Description, tenant.Status, tenant.PageSizeDefault, tenant.PageSizeMax, member.Id, token, sent));
     }
 
     /// <summary>
@@ -222,20 +253,27 @@ public sealed class TenantService
     }
 
     /// <summary>
-    /// Changes page sizes. A field that is not sent keeps its stored value. FR-50.
+    /// Changes page sizes and the description. A field that is not sent keeps its stored value. FR-50.
     /// </summary>
     /// <param name="caller">The caller.</param>
+    /// <param name="description">The description field.</param>
     /// <param name="pageSizeDefault">The new default, or null to keep the stored value.</param>
     /// <param name="pageSizeMax">The new maximum, or null to keep the stored value.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The settings.</returns>
-    public async Task<OperationResult<TenantSettingsResult>> UpdateSettingsAsync(Caller caller, int? pageSizeDefault, int? pageSizeMax, CancellationToken cancellationToken)
+    public async Task<OperationResult<TenantSettingsResult>> UpdateSettingsAsync(Caller caller, OptionalText description, int? pageSizeDefault, int? pageSizeMax, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var error = Permissions.AuthorizeTenant(caller, PlatformAction.SetTenantSettings, null);
         if (error is not null)
         {
             return OperationResult<TenantSettingsResult>.Fail(error);
+        }
+
+        var nextDescription = caller.Tenant.Description;
+        if (description.Specified && !NameRules.TryNormalizeDescription(description.Value, out nextDescription, out var descriptionError))
+        {
+            return OperationResult<TenantSettingsResult>.Fail(PlatformError.BadRequest(descriptionError));
         }
 
         var nextDefault = pageSizeDefault ?? caller.Tenant.PageSizeDefault;
@@ -246,7 +284,7 @@ public sealed class TenantService
             return OperationResult<TenantSettingsResult>.Fail(PlatformError.BadRequest(pairError));
         }
 
-        if (nextDefault != caller.Tenant.PageSizeDefault || nextMax != caller.Tenant.PageSizeMax)
+        if (nextDefault != caller.Tenant.PageSizeDefault || nextMax != caller.Tenant.PageSizeMax || nextDescription != caller.Tenant.Description)
         {
             await DocumentUpdates.UpdateAsync(
                 ct => DocumentUpdates.LiveAsync(token => _tenants.GetAsync(caller.Tenant.Id, token), current => current.DeletedAt, ct),
@@ -255,11 +293,13 @@ public sealed class TenantService
                 {
                     current.PageSizeDefault = nextDefault;
                     current.PageSizeMax = nextMax;
+                    current.Description = nextDescription;
                 },
                 _options.ConcurrencyRetries,
                 cancellationToken).ConfigureAwait(false);
             caller.Tenant.PageSizeDefault = nextDefault;
             caller.Tenant.PageSizeMax = nextMax;
+            caller.Tenant.Description = nextDescription;
             Audit(caller.Member.Id, AuditActions.TenantSettingsUpdated, ("tenantId", caller.Tenant.Id));
         }
 
@@ -281,13 +321,12 @@ public sealed class TenantService
 
     private (MemberDocument Member, string Token) NewMember(string tenantId, string email, bool isTenantOwner, DateTimeOffset now)
     {
-        var id = PlatformSupport.NewId();
+        var id = EmailRules.ToId(email);
         var issued = _tokens.Issue(tenantId, id);
         var member = new MemberDocument
         {
             Id = id,
             TenantId = tenantId,
-            Email = email,
             TokenHash = issued.Hash,
             TokenEncrypted = issued.Encrypted,
             IsTenantOwner = isTenantOwner,
@@ -311,7 +350,7 @@ public sealed class TenantService
             return false;
         }
 
-        var message = EmailTemplates.Invitation(member.Email, tenant.Name, invitedBy, workspaceName, role, token, _options.McpServerUrl, _options.RestApiUrl);
+        var message = EmailTemplates.Invitation(member.Id, tenant.Name, invitedBy, workspaceName, role, token, _options.McpServerUrl, _options.RestApiUrl);
         var sent = await PlatformSupport.TrySendAsync(_email, _logger, message, cancellationToken).ConfigureAwait(false);
         if (!sent)
         {
@@ -373,7 +412,7 @@ public sealed class TenantService
 
     private static TenantSettingsResult ToSettings(TenantDocument tenant)
     {
-        return new TenantSettingsResult(tenant.Id, tenant.Name, tenant.Status, tenant.PageSizeDefault, tenant.PageSizeMax, tenant.FirstMemberId);
+        return new TenantSettingsResult(tenant.Id, tenant.Name, tenant.Description, tenant.Status, tenant.PageSizeDefault, tenant.PageSizeMax, tenant.FirstMemberId);
     }
 
     private void Audit(string actor, string action, params (string Key, string Value)[] targets)

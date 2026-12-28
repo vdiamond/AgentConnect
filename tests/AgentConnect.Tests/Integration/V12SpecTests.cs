@@ -315,7 +315,7 @@ public sealed class V12SpecTests
             member.WorkspaceRoles.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value));
         return new MemberSnapshot(
             member.Id,
-            member.Email,
+            member.Id,
             member.TokenHash,
             member.TokenEncrypted,
             member.IsTenantOwner,

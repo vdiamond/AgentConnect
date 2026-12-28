@@ -52,9 +52,9 @@ Container names, partition-key paths, unique keys, and the setting names above m
 | Container | Partition key paths | Unique key |
 | --- | --- | --- |
 | Tenants | `/id` | none |
-| Members | `/tenantId` | `/emailLower` |
-| Workspaces | `/tenantId` | `/nameKey` |
-| Lists | `/tenantId`, `/workspaceId` | `/nameKey` |
+| Members | `/tenantId` | none |
+| Workspaces | `/tenantId` | none |
+| Lists | `/tenantId`, `/workspaceId` | none |
 | Items | `/tenantId`, `/workspaceId`, `/listId` | none |
 
 Lists and Items are hierarchical. Microsoft.Azure.Cosmos 3.64.0 sets those to MultiHash version 2 when `PartitionKeyPaths` is assigned. Composite indexes, each usable in both directions:
@@ -62,12 +62,14 @@ Lists and Items are hierarchical. Microsoft.Azure.Cosmos 3.64.0 sets those to Mu
 | Container | Composite indexes |
 | --- | --- |
 | Tenants | `/created`+`/id` |
-| Members | `/created`+`/id`, `/emailLower`+`/id`, `/isTenantOwner`+`/id`, `/invitationSent`+`/id` |
+| Members | `/created`+`/id`, `/isTenantOwner`+`/id`, `/invitationSent`+`/id` |
 | Workspaces | `/updated`+`/id`, `/name`+`/id`, `/created`+`/id` |
 | Lists | `/updated`+`/id`, `/name`+`/id`, `/schemaVersion`+`/id`, `/created`+`/id` |
 | Items | `/updated`+`/id` |
 
-v9 adds seven composite indexes that must be added to existing containers before deploy, or an `orderBy` on that field fails in Cosmos: Workspaces `/name`+`/id` and `/created`+`/id`; Lists `/name`+`/id`, `/schemaVersion`+`/id`, and `/created`+`/id`; Members `/isTenantOwner`+`/id` and `/invitationSent`+`/id`. The application does not create them. v10 adds `/created`+`/id` on Tenants. An existing Tenants container needs that index before `GET /tenants` runs, or the ordered query fails in Cosmos. The application does not create it. The emulator setup adds it when that setup creates or updates the container. A Members container created earlier with unique key `/emailKey` and composite `/email`+`/id` has to be recreated with `/emailLower`; that unique key cannot be changed in place.
+v9 adds seven composite indexes that must be added to existing containers before deploy, or an `orderBy` on that field fails in Cosmos: Workspaces `/name`+`/id` and `/created`+`/id`; Lists `/name`+`/id`, `/schemaVersion`+`/id`, and `/created`+`/id`; Members `/isTenantOwner`+`/id` and `/invitationSent`+`/id`. The application does not create them. v10 adds `/created`+`/id` on Tenants. An existing Tenants container needs that index before `GET /tenants` runs, or the ordered query fails in Cosmos. The application does not create it. The emulator setup adds it when that setup creates or updates the container.
+
+v13 is a clean break for Member data and tokens. Member documents written before v13 (GUID `id` with `email` and `emailLower`) and tokens issued before v13 do not work. Re-seed the data, or rewrite Member documents with `id` equal to the trimmed, lower-case email and without `email` and `emailLower`, update `Tenant.firstMemberId`, and reissue every Member token. Tenant, Workspace, and List documents keep their GUID ids. Members, Workspaces, and Lists have no unique key in v13. Cosmos DB unique key policies cannot be changed in place, so those three containers must be recreated. The former Members `/emailLower`+`/id` composite index is no longer required; the case-insensitive email filter and Workspace Member order use `id`.
 
 One mismatch: the plan calls Tenants, Members, and Workspaces Hash version 2. The code only sets `PartitionKeyPath`. In that SDK the stored kind is Hash and the version is left unset. Image names in the plan match the names above. The plan's Azure app names (`ac-api`, `ac-mcp`, `ac-deletion-job`) are not in this repository.
 

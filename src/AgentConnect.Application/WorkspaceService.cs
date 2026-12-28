@@ -32,6 +32,8 @@ public sealed class WorkspaceService
 
     /// <summary>Creates a workspace and optional initial roles. FR-15.</summary>
     /// <param name="caller">The caller.</param>
+    /// <param name="id">The caller-supplied id, or null to generate one.</param>
+    /// <param name="idSpecified">Whether a non-null id was sent.</param>
     /// <param name="name">The raw name.</param>
     /// <param name="description">The raw description.</param>
     /// <param name="descriptionSpecified">Whether a description was sent.</param>
@@ -40,6 +42,8 @@ public sealed class WorkspaceService
     /// <returns>The workspace.</returns>
     public async Task<OperationResult<WorkspaceCreatedResult>> CreateAsync(
         Caller caller,
+        string? id,
+        bool idSpecified,
         string? name,
         string? description,
         bool descriptionSpecified,
@@ -84,22 +88,32 @@ public sealed class WorkspaceService
             assignments.Add((email, stored));
         }
 
-        if (await _workspaces.NameExistsAsync(caller.Tenant.Id, workspaceName, null, cancellationToken).ConfigureAwait(false))
+        var workspaceId = PlatformSupport.NewId();
+        if (idSpecified)
         {
-            return OperationResult<WorkspaceCreatedResult>.Fail(PlatformError.Conflict("name: already exists"));
+            if (!ResourceIdRules.IsValid(id))
+            {
+                return OperationResult<WorkspaceCreatedResult>.Fail(PlatformError.BadRequest("id: invalid"));
+            }
+
+            workspaceId = id!;
+            if (await _workspaces.GetAsync(caller.Tenant.Id, workspaceId, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return OperationResult<WorkspaceCreatedResult>.Fail(PlatformError.Conflict("id: already exists"));
+            }
         }
 
         var now = _clock.UtcNow;
         var workspace = new WorkspaceDocument
         {
-            Id = PlatformSupport.NewId(),
+            Id = workspaceId,
             TenantId = caller.Tenant.Id,
             Name = workspaceName,
             Description = workspaceDescription,
             Created = now,
             Updated = now,
         };
-        var duplicate = await Unique.CreateAsync(ct => _workspaces.CreateAsync(workspace, ct), "name: already exists", cancellationToken).ConfigureAwait(false);
+        var duplicate = await Unique.CreateAsync(ct => _workspaces.CreateAsync(workspace, ct), "id: already exists", cancellationToken).ConfigureAwait(false);
         if (duplicate is not null)
         {
             return OperationResult<WorkspaceCreatedResult>.Fail(duplicate);
@@ -290,32 +304,19 @@ public sealed class WorkspaceService
             return OperationResult<WorkspaceUpdatedResult>.Fail(PlatformError.BadRequest(descriptionError));
         }
 
-        if (!NameRules.SameName(nextName, workspace.Name)
-            && await _workspaces.NameExistsAsync(caller.Tenant.Id, nextName, workspace.Id, cancellationToken).ConfigureAwait(false))
-        {
-            return OperationResult<WorkspaceUpdatedResult>.Fail(PlatformError.Conflict("name: already exists"));
-        }
-
         if (nextName != workspace.Name || nextDescription != workspace.Description)
         {
-            try
-            {
-                workspace = await DocumentUpdates.UpdateAsync(
-                    ct => DocumentUpdates.LiveAsync(token => _workspaces.GetAsync(caller.Tenant.Id, workspaceId, token), current => current.DeletedAt, ct),
-                    (current, ct) => _workspaces.ReplaceAsync(current, ct),
-                    current =>
-                    {
-                        current.Name = nextName;
-                        current.Description = nextDescription;
-                        current.Updated = _clock.UtcNow;
-                    },
-                    _options.ConcurrencyRetries,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (DuplicateValueException)
-            {
-                return OperationResult<WorkspaceUpdatedResult>.Fail(PlatformError.Conflict("name: already exists"));
-            }
+            workspace = await DocumentUpdates.UpdateAsync(
+                ct => DocumentUpdates.LiveAsync(token => _workspaces.GetAsync(caller.Tenant.Id, workspaceId, token), current => current.DeletedAt, ct),
+                (current, ct) => _workspaces.ReplaceAsync(current, ct),
+                current =>
+                {
+                    current.Name = nextName;
+                    current.Description = nextDescription;
+                    current.Updated = _clock.UtcNow;
+                },
+                _options.ConcurrencyRetries,
+                cancellationToken).ConfigureAwait(false);
 
             Record(caller.Member.Id, AuditActions.WorkspaceUpdated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspace.Id));
         }

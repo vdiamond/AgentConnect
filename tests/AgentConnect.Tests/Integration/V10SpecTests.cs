@@ -195,7 +195,7 @@ public sealed class V10SpecTests
             Assert.Equal("Ops", workspaces.EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == workspace).GetProperty("name").GetString());
             var lists = Json((await SendAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists", null, null, token)).Body).GetProperty("lists");
             Assert.Equal("Tasks", lists.EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == list).GetProperty("name").GetString());
-            Assert.Equal(1, Json((await SendAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list + "/schema", null, null, token)).Body).GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(1, Json((await SendAsync(client, HttpMethod.Get, "/workspaces/" + workspace + "/lists/" + list, null, null, token)).Body).GetProperty("schemaVersion").GetInt32());
             Assert.Equal(["keep"], await ItemIdsAsync(client, token, workspace, list));
 
             foreach (var itemId in LegalItemIds)

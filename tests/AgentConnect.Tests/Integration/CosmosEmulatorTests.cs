@@ -54,7 +54,7 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Query");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var list = await _platform.ListAsync(caller, workspace, "Tasks", TasksSchema);
         await _platform.PutAsync(caller, workspace, list, "i3", Item("Write docs", "done", 2, "2026-11-20T09:00:00Z", true, "[]", null), "2026-11-23T09:00:00Z");
@@ -102,12 +102,12 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Versions");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var loose = """{"properties":[{"name":"title","type":"String","required":true}]}""";
         var list = await _platform.ListAsync(caller, workspace, "Loose", loose);
         await _platform.PutAsync(caller, workspace, list, "old", "{\"title\":\"kept\"}", null);
-        Assert.True(Ok(await _platform.Content.UpdateSchemaAsync(caller, workspace, list, TasksSchema, CancellationToken.None)).SchemaVersion == 2);
+        Assert.True(Ok(await _platform.Content.UpdateListAsync(caller, workspace, list, new OptionalText(false, null), new OptionalText(false, null), TasksSchema, CancellationToken.None)).SchemaVersion == 2);
         await _platform.PutAsync(caller, workspace, list, "new", Item("Now", "open", 1, "2026-11-25T00:00:00Z", false, "[]", null), null);
         Assert.Equal(["old"], await Ids(caller, workspace, list, schemaVersion: """{"eq":1}"""));
         Assert.Equal(["old"], await Ids(caller, workspace, list, schemaVersion: """{"belowCurrent":true}"""));
@@ -122,7 +122,7 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Pages");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var list = await _platform.ListAsync(caller, workspace, "Tasks", TasksSchema);
         for (var index = 0; index < 5; index++)
@@ -145,7 +145,7 @@ public sealed class CosmosEmulatorTests
 
         Assert.Equal(["n0", "n1", "n2", "n3", "n4"], seen.Order(StringComparer.Ordinal).ToArray());
 
-        var emails = new List<string> { caller.Member.Email };
+        var emails = new List<string> { caller.Member.Id };
         for (var index = 0; index < 4; index++)
         {
             var email = "m" + index + "@example.com";
@@ -208,10 +208,10 @@ public sealed class CosmosEmulatorTests
         caller = await _platform.ReloadAsync(caller);
         var added = Ok(await _platform.Members.AddAsync(caller, "ann@example.com", CancellationToken.None));
         await _platform.GrantAsync(caller, workspace, added.Email, "WorkspaceWrite");
-        var before = (await _platform.Store.GetAsync(caller.Tenant.Id, added.Id, CancellationToken.None))!;
+        var before = (await _platform.Store.GetAsync(caller.Tenant.Id, added.Email, CancellationToken.None))!;
         Assert.Equal(StoredRoles.Write, before.WorkspaceRoles[workspace]);
         Assert.True((await _platform.Members.RemoveFromWorkspaceAsync(caller, workspace, added.Email, CancellationToken.None)).IsSuccess);
-        var after = (await _platform.Store.GetAsync(caller.Tenant.Id, added.Id, CancellationToken.None))!;
+        var after = (await _platform.Store.GetAsync(caller.Tenant.Id, added.Email, CancellationToken.None))!;
         Assert.False(after.WorkspaceRoles.ContainsKey(workspace));
     }
 
@@ -223,7 +223,7 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Gone");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var list = await _platform.ListAsync(caller, workspace, "Tasks", TasksSchema);
         await _platform.PutAsync(caller, workspace, list, "item", Item("t", "open", 1, "2026-11-25T00:00:00Z", false, "[]", null), null);
@@ -243,7 +243,7 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Lists");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var list = await _platform.ListAsync(caller, workspace, "Doomed", TasksSchema);
         await _platform.PutAsync(caller, workspace, list, "d1", Item("t", "open", 1, "2026-11-25T00:00:00Z", false, "[]", null), null);
@@ -263,11 +263,11 @@ public sealed class CosmosEmulatorTests
         var caller = await _platform.OwnerAsync("Old");
         var workspace = await _platform.WorkspaceAsync(caller, "Ops");
         caller = await _platform.ReloadAsync(caller);
-        await _platform.GrantAsync(caller, workspace, caller.Member.Email, "WorkspaceOwner");
+        await _platform.GrantAsync(caller, workspace, caller.Member.Id, "WorkspaceOwner");
         caller = await _platform.ReloadAsync(caller);
         var list = await _platform.ListAsync(caller, workspace, "Loose", """{"properties":[{"name":"title","type":"String","required":true}]}""");
         await _platform.PutAsync(caller, workspace, list, "i5", "{\"title\":\"old\"}", null);
-        Assert.True((await _platform.Content.UpdateSchemaAsync(caller, workspace, list, TasksSchema, CancellationToken.None)).IsSuccess);
+        Assert.True((await _platform.Content.UpdateListAsync(caller, workspace, list, new OptionalText(false, null), new OptionalText(false, null), TasksSchema, CancellationToken.None)).IsSuccess);
         await _platform.PutAsync(caller, workspace, list, "i6", Item("Now", "open", 1, "2026-11-25T00:00:00Z", false, "[]", null), null);
         var filtered = await Ids(caller, workspace, list, where: """[{"path":"priority","op":"ge","value":0}]""");
         Assert.Equal(["i6"], filtered);
@@ -409,7 +409,7 @@ public sealed class CosmosPlatform : IAsyncLifetime
     /// <returns>The owner.</returns>
     public async Task<Caller> OwnerAsync(string name)
     {
-        var created = Ok(await Tenants.CreateAsync(name, name.ToLowerInvariant() + "@example.com", CancellationToken.None).ConfigureAwait(false));
+        var created = Ok(await Tenants.CreateAsync(null, false, name, null, false, name.ToLowerInvariant() + "@example.com", CancellationToken.None).ConfigureAwait(false));
         var tenant = (await Database!.GetAsync(created.Id, CancellationToken.None).ConfigureAwait(false))!;
         var member = (await Database.GetAsync(created.Id, created.FirstMemberId, CancellationToken.None).ConfigureAwait(false))!;
         return new Caller(member, tenant);
@@ -431,7 +431,7 @@ public sealed class CosmosPlatform : IAsyncLifetime
     /// <returns>The workspace id.</returns>
     public async Task<string> WorkspaceAsync(Caller caller, string name)
     {
-        return Ok(await Workspaces.CreateAsync(caller, name, null, false, [], CancellationToken.None).ConfigureAwait(false)).Id;
+        return Ok(await Workspaces.CreateAsync(caller, null, false, name, null, false, [], CancellationToken.None).ConfigureAwait(false)).Id;
     }
 
     /// <summary>Grants a workspace role.</summary>
@@ -454,7 +454,7 @@ public sealed class CosmosPlatform : IAsyncLifetime
     /// <returns>The list id.</returns>
     public async Task<string> ListAsync(Caller caller, string workspaceId, string name, string schema)
     {
-        return Ok(await Content.CreateListAsync(caller, workspaceId, name, null, false, schema, CancellationToken.None).ConfigureAwait(false)).Id;
+        return Ok(await Content.CreateListAsync(caller, workspaceId, null, false, name, null, false, schema, CancellationToken.None).ConfigureAwait(false)).Id;
     }
 
     /// <summary>Writes an item. When <paramref name="updated"/> is set, that timestamp is stored.</summary>

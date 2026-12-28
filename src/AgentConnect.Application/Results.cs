@@ -6,22 +6,24 @@ namespace AgentConnect;
 /// <summary>The result of creating a tenant.</summary>
 /// <param name="Id">The tenant id.</param>
 /// <param name="Name">The tenant name.</param>
+/// <param name="Description">The description, if set.</param>
 /// <param name="Status">The status.</param>
 /// <param name="PageSizeDefault">The default page size.</param>
 /// <param name="PageSizeMax">The maximum page size.</param>
 /// <param name="FirstMemberId">The first member id.</param>
 /// <param name="Token">The first member's plaintext token, returned once.</param>
 /// <param name="EmailSent">Whether the invitation email was sent.</param>
-public sealed record TenantCreatedResult(string Id, string Name, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId, string Token, bool EmailSent);
+public sealed record TenantCreatedResult(string Id, string Name, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId, string Token, bool EmailSent);
 
 /// <summary>A tenant's stored information. <c>token</c> and <c>emailSent</c> are not included. FR-50, FR-58.</summary>
 /// <param name="Id">The tenant id.</param>
 /// <param name="Name">The tenant name.</param>
+/// <param name="Description">The description, if set.</param>
 /// <param name="Status">The status.</param>
 /// <param name="PageSizeDefault">The default page size.</param>
 /// <param name="PageSizeMax">The maximum page size.</param>
 /// <param name="FirstMemberId">The first member id.</param>
-public sealed record TenantSettingsResult(string Id, string Name, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId);
+public sealed record TenantSettingsResult(string Id, string Name, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description, string Status, int PageSizeDefault, int PageSizeMax, string FirstMemberId);
 
 /// <summary>One page of tenants. FR-58.</summary>
 /// <param name="Tenants">The tenants that are not deleted.</param>
@@ -32,13 +34,12 @@ public sealed record TenantPageResult(IReadOnlyList<TenantSettingsResult> Tenant
 /// <param name="EmailSent">Whether the email was sent.</param>
 public sealed record EmailSentResult(bool EmailSent);
 
-/// <summary>A member, without token material.</summary>
-/// <param name="Id">The member id.</param>
-/// <param name="Email">The email.</param>
+/// <summary>A member, without token material. <c>email</c> is the stored lower-case id. FR-2, section 6.</summary>
+/// <param name="Email">The stored lower-case email.</param>
 /// <param name="IsTenantOwner">Whether the member is a TenantOwner.</param>
 /// <param name="InvitationSent">Whether an invitation has been sent.</param>
 /// <param name="Token">The plaintext token, returned once on create. Omitted on every later read.</param>
-public sealed record MemberResult(string Id, string Email, bool IsTenantOwner, bool InvitationSent, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Token = null);
+public sealed record MemberResult(string Email, bool IsTenantOwner, bool InvitationSent, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Token = null);
 
 /// <summary>One page of members.</summary>
 /// <param name="Members">The members.</param>
@@ -49,8 +50,8 @@ public sealed record MemberPageResult(IReadOnlyList<MemberResult> Members, [prop
 /// <summary>A workspace the caller can see.</summary>
 /// <param name="Id">The workspace id.</param>
 /// <param name="Name">The name.</param>
-    /// <param name="Description">The description, if set.</param>
-    /// <param name="Role">The caller's API role, or null.</param>
+/// <param name="Description">The description, if set.</param>
+/// <param name="Role">The caller's API role, or null.</param>
 public sealed record WorkspaceView(string Id, string Name, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description, string? Role);
 
 /// <summary>One page of workspaces.</summary>

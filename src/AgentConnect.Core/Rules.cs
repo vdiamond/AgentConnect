@@ -106,6 +106,16 @@ public static class EmailRules
         return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Returns the Member document id for a trimmed email: the lower-case form. FR-5, FR-46.
+    /// </summary>
+    /// <param name="trimmed">The trimmed email.</param>
+    /// <returns>The lower-case email.</returns>
+    public static string ToId(string trimmed)
+    {
+        return trimmed.ToLowerInvariant();
+    }
+
     #region private
 
     private static bool IsValid(string email)
@@ -121,11 +131,32 @@ public static class EmailRules
             return false;
         }
 
+        if (email.Contains('/') || email.Contains('\\') || email.Contains('?') || email.Contains('#'))
+        {
+            return false;
+        }
+
         var domain = email[(at + 1)..];
         return domain.Contains('.');
     }
 
     #endregion
+}
+
+/// <summary>
+/// Caller-supplied Tenant, Workspace and List id rules from FR-45. The character rules match an Item id.
+/// </summary>
+public static class ResourceIdRules
+{
+    /// <summary>
+    /// Checks a caller-supplied Tenant, Workspace or List id.
+    /// </summary>
+    /// <param name="id">The id.</param>
+    /// <returns><see langword="true"/> when the id is allowed.</returns>
+    public static bool IsValid(string? id)
+    {
+        return ItemIdRules.IsValid(id);
+    }
 }
 
 /// <summary>
@@ -231,7 +262,7 @@ public static class DotSegmentRules
     /// Ingress that applies RFC 3986 dot-segment removal rewrites a path such as <c>.../items/..</c> or
     /// <c>/members/{email}/token/..</c> into a trailing slash right after a Tenant id, Workspace id, List id,
     /// Member email, or the literal <c>items</c>. Rejecting those shapes stops the request from landing on the
-    /// parent resource. A trailing slash on an Item, a schema, a literal sub-path, or a collection is a different shape.
+    /// parent resource. A trailing slash on an Item, a literal sub-path, or a collection is a different shape.
     /// Literal segments match without regard to case, because routing does too. An absolute-form target uses its path.
     /// Percent-encoding is left as written here; <c>%2F</c> is not a separator. The caller also checks the decoded request path.
     /// </summary>
@@ -587,17 +618,14 @@ public enum PlatformAction
     /// <summary>Delete a list.</summary>
     DeleteList,
 
-    /// <summary>Update a list name or description.</summary>
+    /// <summary>Update a list name, description or schema.</summary>
     UpdateList,
-
-    /// <summary>Update a list schema.</summary>
-    UpdateSchema,
 
     /// <summary>List lists.</summary>
     ListLists,
 
-    /// <summary>Read a schema.</summary>
-    GetSchema,
+    /// <summary>Read one list with its schema.</summary>
+    GetList,
 
     /// <summary>Upsert an item.</summary>
     UpsertItem,
@@ -693,9 +721,8 @@ public static class Permissions
             PlatformAction.CreateList => role == StoredRoles.Owner,
             PlatformAction.DeleteList => role == StoredRoles.Owner,
             PlatformAction.UpdateList => role == StoredRoles.Owner,
-            PlatformAction.UpdateSchema => role == StoredRoles.Owner,
             PlatformAction.ListLists => role is StoredRoles.Owner or StoredRoles.Write or StoredRoles.Read,
-            PlatformAction.GetSchema => role is StoredRoles.Owner or StoredRoles.Write or StoredRoles.Read,
+            PlatformAction.GetList => role is StoredRoles.Owner or StoredRoles.Write or StoredRoles.Read,
             PlatformAction.UpsertItem => role is StoredRoles.Owner or StoredRoles.Write,
             PlatformAction.DeleteItem => role is StoredRoles.Owner or StoredRoles.Write,
             PlatformAction.QueryItems => role is StoredRoles.Owner or StoredRoles.Write or StoredRoles.Read,

@@ -98,9 +98,9 @@ public sealed class V9SpecTests
         var described = await CreateListAsync(owner.Token, workspace, "Described", "my tasks");
         var middle = await CreateListAsync(owner.Token, workspace, "Middle", null);
         var plain = await CreateListAsync(owner.Token, workspace, "Plain", null);
-        await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + described + "/schema", JsonDocument.Parse(Schema).RootElement, owner.Token);
-        await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + described + "/schema", JsonDocument.Parse(Schema).RootElement, owner.Token);
-        await _session.SendAsync(HttpMethod.Put, "/workspaces/" + workspace + "/lists/" + middle + "/schema", JsonDocument.Parse(Schema).RootElement, owner.Token);
+        await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + described, new { schema = JsonDocument.Parse(Schema).RootElement }, owner.Token);
+        await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + described, new { schema = JsonDocument.Parse(Schema).RootElement }, owner.Token);
+        await _session.SendAsync(HttpMethod.Patch, "/workspaces/" + workspace + "/lists/" + middle, new { schema = JsonDocument.Parse(Schema).RootElement }, owner.Token);
         var versionQuery = Uri.EscapeDataString("""{"where":[{"path":"schemaVersion","op":"ge","value":2}]}""");
         var versions = await _session.SendAsync(HttpMethod.Get, "/workspaces/" + workspace + "/lists?query=" + versionQuery, null, owner.Token);
         Assert.Equal(new[] { "Described", "Middle" }, Names(versions.Body, "lists").Order(StringComparer.Ordinal).ToArray());
@@ -259,10 +259,8 @@ public sealed class V9SpecTests
             new { op = "upsert", type = "list", workspaceId = live, name = "Tasks", schema = JsonDocument.Parse(Schema).RootElement },
             new { op = "upsert", type = "list", workspaceId = live, name = "tasks", schema = JsonDocument.Parse(Schema).RootElement },
         });
-        Assert.Equal(new[] { 424, 409 }, Statuses(names.Body));
-        Assert.Equal("$: not applied", Json(names.Body).GetProperty("results")[0].GetProperty("error").GetString());
-        Assert.Equal("name: already exists", Json(names.Body).GetProperty("results")[1].GetProperty("error").GetString());
-        Assert.Equal(0, Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists", null, owner.Token)).Body).GetProperty("lists").GetArrayLength());
+        Assert.Equal(new[] { 200, 200 }, Statuses(names.Body));
+        Assert.Equal(2, Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists", null, owner.Token)).Body).GetProperty("lists").GetArrayLength());
 
         Assert.Equal("operations: required", Error((await _session.SendAsync(HttpMethod.Post, "/batch", new { }, owner.Token)).Body));
         Assert.Equal("operations: must have 1 to 100 entries", Error((await _session.SendAsync(HttpMethod.Post, "/batch", new { operations = Array.Empty<object>() }, owner.Token)).Body));
@@ -369,7 +367,7 @@ public sealed class V9SpecTests
         Assert.Equal("Only", bothResult.GetProperty("description").GetString());
         Assert.Equal(3, bothResult.GetProperty("schemaVersion").GetInt32());
         Assert.False(bothResult.TryGetProperty("schema", out _));
-        var storedSchema = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList + "/schema", null, owner.Token)).Body);
+        var storedSchema = Json((await _session.SendAsync(HttpMethod.Get, "/workspaces/" + live + "/lists/" + baseList, null, owner.Token)).Body);
         Assert.Equal(3, storedSchema.GetProperty("schemaVersion").GetInt32());
         using (var expectedLater = JsonDocument.Parse(laterSchema))
         {
@@ -559,8 +557,7 @@ public sealed class V9SpecTests
                 ["create_list"] = McpCopy.CreateList,
                 ["update_list"] = McpCopy.UpdateList,
                 ["delete_list"] = McpCopy.DeleteList,
-                ["get_schema"] = McpCopy.GetSchema,
-                ["update_schema"] = McpCopy.UpdateSchema,
+                ["get_list"] = McpCopy.GetList,
                 ["query_items"] = McpCopy.QueryItems,
                 ["get_item"] = McpCopy.GetItem,
                 ["upsert_item"] = McpCopy.UpsertItem,
@@ -716,7 +713,7 @@ public sealed class V9SpecTests
         }
 
         var tenantId = Json(created.Body).GetProperty("id").GetString()!;
-        var stored = (await _session.Platform.Database.ListAsync(tenantId, 20, null, CancellationToken.None)).Items.Single(item => EmailRules.Same(item.Email, addedEmail));
+        var stored = (await _session.Platform.Database.ListAsync(tenantId, 20, null, CancellationToken.None)).Items.Single(item => EmailRules.Same(item.Id, addedEmail));
         var document = JsonSerializer.Serialize(stored);
         Assert.DoesNotContain(newToken, document, StringComparison.Ordinal);
         Assert.False(string.IsNullOrEmpty(stored.TokenHash));
@@ -740,7 +737,7 @@ public sealed class V9SpecTests
         try
         {
             var added = await _session.SendAsync(HttpMethod.Post, "/members", new { email = "token-" + Guid.NewGuid().ToString("N")[..8] + "@example.com" }, owner.Token);
-            var memberId = Json(added.Body).GetProperty("id").GetString()!;
+            var memberId = Json(added.Body).GetProperty("email").GetString()!;
             var oldToken = Json(added.Body).GetProperty("token").GetString()!;
             var memberEmail = Json(added.Body).GetProperty("email").GetString()!;
             string? freshToken = null;
@@ -768,7 +765,7 @@ public sealed class V9SpecTests
             Assert.True(Json(flagged.Body).GetProperty("results")[0].GetProperty("result").GetProperty("isTenantOwner").GetBoolean());
 
             var grantedBody = await _session.SendAsync(HttpMethod.Post, "/members", new { email = "role-" + Guid.NewGuid().ToString("N")[..8] + "@example.com" }, owner.Token);
-            var grantedId = Json(grantedBody.Body).GetProperty("id").GetString()!;
+            var grantedId = Json(grantedBody.Body).GetProperty("email").GetString()!;
             var grantedEmail = Json(grantedBody.Body).GetProperty("email").GetString()!;
             var workspace = await WorkspaceAsync(owner.Token);
             memberReads = 0;

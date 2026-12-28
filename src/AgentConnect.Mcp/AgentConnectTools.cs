@@ -8,7 +8,7 @@ using ModelContextProtocol.Server;
 namespace AgentConnect;
 
 /// <summary>
-/// The 19 MCP tools from FR-33. They call the same services as the REST API.
+/// The 18 MCP tools from FR-33. They call the same services as the REST API.
 /// </summary>
 [McpServerToolType]
 public sealed class AgentConnectTools
@@ -145,8 +145,33 @@ public sealed class AgentConnectTools
         return ToResult(await Guarded(() => _content.ListListsAsync(caller, workspaceText, size, specified, token, cancellationToken, UnknownAfterGate(request, "workspaceId", "where", "orderBy", "pageSize", "continuation"), Given(request, "where", where), Given(request, "orderBy", orderBy))).ConfigureAwait(false));
     }
 
+    /// <summary>Reads one list with its current schema.</summary>
+    /// <param name="workspaceId">The workspace id.</param>
+    /// <param name="listId">The list id.</param>
+    /// <param name="request">The raw call, used to reject unknown arguments.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The list.</returns>
+    [McpServerTool(Name = "get_list"), Description(McpCopy.GetList)]
+    public async Task<CallToolResult> GetList(JsonElement? workspaceId = null, JsonElement? listId = null, RequestContext<CallToolRequestParams>? request = null, CancellationToken cancellationToken = default)
+    {
+        var caller = Caller();
+        if (caller is null)
+        {
+            return Error(PlatformError.InvalidToken);
+        }
+
+        if (RequiredArgument(request, "workspaceId", workspaceId, out var workspaceText) is { } workspaceError)
+        {
+            return Error(workspaceError);
+        }
+
+        var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId");
+        return ToResult(await Guarded(() => _content.GetListAsync(caller, workspaceText, listText, cancellationToken, listGate)).ConfigureAwait(false));
+    }
+
     /// <summary>Creates a list.</summary>
     /// <param name="workspaceId">The workspace id.</param>
+    /// <param name="id">The caller-supplied list id, as raw JSON.</param>
     /// <param name="name">The name.</param>
     /// <param name="schema">The EasyJsonSchema document, as raw JSON.</param>
     /// <param name="description">The description.</param>
@@ -156,6 +181,7 @@ public sealed class AgentConnectTools
     [McpServerTool(Name = "create_list"), Description(McpCopy.CreateList)]
     public async Task<CallToolResult> CreateList(
         JsonElement? workspaceId = null,
+        JsonElement? id = null,
         JsonElement? name = null,
         JsonElement? schema = null,
         JsonElement? description = null,
@@ -178,6 +204,23 @@ public sealed class AgentConnectTools
             return Error(nameError);
         }
 
+        var idElement = Read(request, "id", id);
+        string? idText = null;
+        var idSpecified = false;
+        PlatformError? idError = null;
+        if (idElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            idSpecified = true;
+            if (idElement.ValueKind != JsonValueKind.String || !ResourceIdRules.IsValid(idElement.GetString()))
+            {
+                idError = PlatformError.BadRequest("id: invalid");
+            }
+            else
+            {
+                idText = idElement.GetString();
+            }
+        }
+
         var descriptionElement = Read(request, "description", description);
         string? descriptionText = null;
         var descriptionSpecified = false;
@@ -192,14 +235,15 @@ public sealed class AgentConnectTools
             descriptionSpecified = true;
         }
 
-        return ToResult(await Guarded(() => _content.CreateListAsync(caller, workspaceText, nameText, descriptionText, descriptionSpecified, JsonText(request, "schema", schema), cancellationToken, UnknownAfterGate(request, "workspaceId", "name", "schema", "description"))).ConfigureAwait(false));
+        return ToResult(await Guarded(() => _content.CreateListAsync(caller, workspaceText, idText, idSpecified, nameText, descriptionText, descriptionSpecified, JsonText(request, "schema", schema), cancellationToken, () => idError ?? UnknownAfterGate(request, "workspaceId", "id", "name", "schema", "description")())).ConfigureAwait(false));
     }
 
-    /// <summary>Updates a list name or description.</summary>
+    /// <summary>Updates a list name, description or schema.</summary>
     /// <param name="workspaceId">The workspace id.</param>
     /// <param name="listId">The list id.</param>
     /// <param name="name">The name.</param>
     /// <param name="description">The description.</param>
+    /// <param name="schema">The EasyJsonSchema document, as raw JSON.</param>
     /// <param name="request">The raw call, used to reject unknown arguments.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The list.</returns>
@@ -209,6 +253,7 @@ public sealed class AgentConnectTools
         JsonElement? listId = null,
         JsonElement? name = null,
         JsonElement? description = null,
+        JsonElement? schema = null,
         RequestContext<CallToolRequestParams>? request = null,
         CancellationToken cancellationToken = default)
     {
@@ -223,7 +268,7 @@ public sealed class AgentConnectTools
             return Error(workspaceError);
         }
 
-        var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId", "name", "description");
+        var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId", "name", "description", "schema");
         var nameError = ReadPatch(request, "name", name, false, out var nextName);
         if (nameError is not null)
         {
@@ -236,7 +281,7 @@ public sealed class AgentConnectTools
             return Error(descriptionError);
         }
 
-        return ToResult(await Guarded(() => _content.UpdateListAsync(caller, workspaceText, listText, nextName, nextDescription, cancellationToken, listGate)).ConfigureAwait(false));
+        return ToResult(await Guarded(() => _content.UpdateListAsync(caller, workspaceText, listText, nextName, nextDescription, JsonText(request, "schema", schema), cancellationToken, listGate)).ConfigureAwait(false));
     }
 
     /// <summary>Deletes a list.</summary>
@@ -261,60 +306,6 @@ public sealed class AgentConnectTools
 
         var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId");
         return ToResult(await Guarded(() => _content.DeleteListAsync(caller, workspaceText, listText, cancellationToken, listGate)).ConfigureAwait(false));
-    }
-
-    /// <summary>Reads a list schema.</summary>
-    /// <param name="workspaceId">The workspace id.</param>
-    /// <param name="listId">The list id.</param>
-    /// <param name="request">The raw call, used to reject unknown arguments.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The schema.</returns>
-    [McpServerTool(Name = "get_schema"), Description(McpCopy.GetSchema)]
-    public async Task<CallToolResult> GetSchema(JsonElement? workspaceId = null, JsonElement? listId = null, RequestContext<CallToolRequestParams>? request = null, CancellationToken cancellationToken = default)
-    {
-        var caller = Caller();
-        if (caller is null)
-        {
-            return Error(PlatformError.InvalidToken);
-        }
-
-        if (RequiredArgument(request, "workspaceId", workspaceId, out var workspaceText) is { } workspaceError)
-        {
-            return Error(workspaceError);
-        }
-
-        var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId");
-        return ToResult(await Guarded(() => _content.GetSchemaAsync(caller, workspaceText, listText, cancellationToken, listGate)).ConfigureAwait(false));
-    }
-
-    /// <summary>Replaces a list schema.</summary>
-    /// <param name="workspaceId">The workspace id.</param>
-    /// <param name="listId">The list id.</param>
-    /// <param name="schema">The new schema, as raw JSON.</param>
-    /// <param name="request">The raw call. An explicit JSON null is not treated as omitted.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The new version.</returns>
-    [McpServerTool(Name = "update_schema"), Description(McpCopy.UpdateSchema)]
-    public async Task<CallToolResult> UpdateSchema(
-        JsonElement? workspaceId = null,
-        JsonElement? listId = null,
-        JsonElement? schema = null,
-        RequestContext<CallToolRequestParams>? request = null,
-        CancellationToken cancellationToken = default)
-    {
-        var caller = Caller();
-        if (caller is null)
-        {
-            return Error(PlatformError.InvalidToken);
-        }
-
-        if (RequiredArgument(request, "workspaceId", workspaceId, out var workspaceText) is { } workspaceError)
-        {
-            return Error(workspaceError);
-        }
-
-        var listGate = AfterId(request, "listId", listId, out var listText, "workspaceId", "listId", "schema");
-        return ToResult(await Guarded(() => _content.UpdateSchemaAsync(caller, workspaceText, listText, JsonText(request, "schema", schema), cancellationToken, listGate)).ConfigureAwait(false));
     }
 
     /// <summary>Queries items.</summary>

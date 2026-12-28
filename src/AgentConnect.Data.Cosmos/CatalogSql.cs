@@ -143,7 +143,7 @@ public static class CatalogSql
     {
         if (field == "email")
         {
-            return "c.emailLower";
+            return "c.id";
         }
 
         if (field == "role" && query.Kind == CatalogKind.WorkspaceMember)
@@ -157,14 +157,19 @@ public static class CatalogSql
 
     private static string SortPath(CompiledCatalogQuery query, string field)
     {
-        return field == "email" ? "c.emailLower" : "c." + field;
+        return field == "email" ? "c.id" : "c." + field;
     }
 
     private static string Quote(string id)
     {
+        return QuotePath(id);
+    }
+
+    private static string QuotePath(string id)
+    {
         foreach (var character in id)
         {
-            if (character is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-'))
+            if (character is '"' or '\\' || char.IsControl(character))
             {
                 throw new ArgumentException("The id cannot be used in a query path.", nameof(id));
             }

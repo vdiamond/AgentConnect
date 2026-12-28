@@ -149,24 +149,20 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     }
 
     /// <inheritdoc />
-    public async Task<MemberDocument?> FindByEmailAsync(string tenantId, string email, CancellationToken cancellationToken)
+    public Task<MemberDocument?> FindByEmailAsync(string tenantId, string email, CancellationToken cancellationToken)
     {
-        var query = new QueryDefinition("SELECT * FROM c WHERE STRINGEQUALS(c.email, @email, true)").WithParameter("@email", email);
-        var page = await QueryAsync<MemberDocument>(Members, query, new PartitionKey(tenantId), 1, null, cancellationToken).ConfigureAwait(false);
-        return page.Items.Count == 0 ? null : page.Items[0];
+        return GetAsync(tenantId, EmailRules.ToId(email.Trim()), cancellationToken);
     }
 
     /// <inheritdoc />
     public Task CreateAsync(MemberDocument member, CancellationToken cancellationToken)
     {
-        member.StampKey();
         return WriteAsync(() => Members.CreateItemAsync(member, new PartitionKey(member.TenantId), cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc />
     public Task ReplaceAsync(MemberDocument member, CancellationToken cancellationToken)
     {
-        member.StampKey();
         return ReplaceDocumentAsync(Members, member, member.Id, new PartitionKey(member.TenantId), cancellationToken);
     }
 
@@ -186,7 +182,7 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     /// <inheritdoc />
     public Task<ResultPage<MemberDocument>> ListByWorkspaceAsync(string tenantId, string workspaceId, int pageSize, string? cursor, CancellationToken cancellationToken)
     {
-        var query = new QueryDefinition("SELECT * FROM c WHERE IS_DEFINED(c.workspaceRoles[\"" + QuoteId(workspaceId) + "\"]) ORDER BY c.emailLower ASC, c.id ASC");
+        var query = new QueryDefinition("SELECT * FROM c WHERE IS_DEFINED(c.workspaceRoles[\"" + QuoteId(workspaceId) + "\"]) ORDER BY c.id ASC");
         return QueryAsync<MemberDocument>(Members, query, new PartitionKey(tenantId), pageSize, cursor, cancellationToken);
     }
 
@@ -199,14 +195,12 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     /// <inheritdoc />
     public Task CreateAsync(WorkspaceDocument workspace, CancellationToken cancellationToken)
     {
-        workspace.StampKey();
         return WriteAsync(() => Workspaces.CreateItemAsync(workspace, new PartitionKey(workspace.TenantId), cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc />
     public Task ReplaceAsync(WorkspaceDocument workspace, CancellationToken cancellationToken)
     {
-        workspace.StampKey();
         return ReplaceDocumentAsync(Workspaces, workspace, workspace.Id, new PartitionKey(workspace.TenantId), cancellationToken);
     }
 
@@ -232,15 +226,6 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     }
 
     /// <inheritdoc />
-    public async Task<bool> NameExistsAsync(string tenantId, string name, string? exceptId, CancellationToken cancellationToken)
-    {
-        var query = new QueryDefinition("SELECT VALUE c.id FROM c WHERE (NOT IS_DEFINED(c.deletedAt) OR IS_NULL(c.deletedAt)) AND STRINGEQUALS(c.name, @name, true)")
-            .WithParameter("@name", name);
-        var page = await QueryAsync<string>(Workspaces, query, new PartitionKey(tenantId), 20, null, cancellationToken).ConfigureAwait(false);
-        return page.Items.Any(id => id != exceptId);
-    }
-
-    /// <inheritdoc />
     public Task<ListDocument?> GetAsync(string tenantId, string workspaceId, string listId, CancellationToken cancellationToken)
     {
         return ReadAsync<ListDocument>(Lists, listId, ListKey(tenantId, workspaceId), cancellationToken);
@@ -249,14 +234,12 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     /// <inheritdoc />
     public Task CreateAsync(ListDocument list, CancellationToken cancellationToken)
     {
-        list.StampKey();
         return WriteAsync(() => Lists.CreateItemAsync(list, ListKey(list.TenantId, list.WorkspaceId), cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc />
     public Task ReplaceAsync(ListDocument list, CancellationToken cancellationToken)
     {
-        list.StampKey();
         return ReplaceDocumentAsync(Lists, list, list.Id, ListKey(list.TenantId, list.WorkspaceId), cancellationToken);
     }
 
@@ -271,15 +254,6 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     {
         var query = new QueryDefinition("SELECT * FROM c WHERE (NOT IS_DEFINED(c.deletedAt) OR IS_NULL(c.deletedAt)) ORDER BY c.updated ASC, c.id ASC");
         return QueryAsync<ListDocument>(Lists, query, ListKey(tenantId, workspaceId), pageSize, cursor, cancellationToken);
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> NameExistsAsync(string tenantId, string workspaceId, string name, string? exceptId, CancellationToken cancellationToken)
-    {
-        var query = new QueryDefinition("SELECT VALUE c.id FROM c WHERE (NOT IS_DEFINED(c.deletedAt) OR IS_NULL(c.deletedAt)) AND STRINGEQUALS(c.name, @name, true)")
-            .WithParameter("@name", name);
-        var page = await QueryAsync<string>(Lists, query, ListKey(tenantId, workspaceId), 20, null, cancellationToken).ConfigureAwait(false);
-        return page.Items.Any(id => id != exceptId);
     }
 
     /// <inheritdoc />
@@ -426,14 +400,13 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
         var database = await _client.CreateDatabaseIfNotExistsAsync(_options.Database, cancellationToken: cancellationToken).ConfigureAwait(false);
         await CreateContainerAsync(database.Database, _options.TenantContainer, ["/id"], ["/created", "/id"], null, cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.TenantContainer, ["/created", "/id"], cancellationToken).ConfigureAwait(false);
-        await CreateContainerAsync(database.Database, _options.MemberContainer, ["/tenantId"], ["/created", "/id"], "/emailLower", cancellationToken).ConfigureAwait(false);
-        await AddCompositeAsync(database.Database, _options.MemberContainer, ["/emailLower", "/id"], cancellationToken).ConfigureAwait(false);
+        await CreateContainerAsync(database.Database, _options.MemberContainer, ["/tenantId"], ["/created", "/id"], null, cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.MemberContainer, ["/isTenantOwner", "/id"], cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.MemberContainer, ["/invitationSent", "/id"], cancellationToken).ConfigureAwait(false);
-        await CreateContainerAsync(database.Database, _options.WorkspaceContainer, ["/tenantId"], ["/updated", "/id"], "/nameKey", cancellationToken).ConfigureAwait(false);
+        await CreateContainerAsync(database.Database, _options.WorkspaceContainer, ["/tenantId"], ["/updated", "/id"], null, cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.WorkspaceContainer, ["/name", "/id"], cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.WorkspaceContainer, ["/created", "/id"], cancellationToken).ConfigureAwait(false);
-        await CreateContainerAsync(database.Database, _options.ListContainer, ["/tenantId", "/workspaceId"], ["/updated", "/id"], "/nameKey", cancellationToken).ConfigureAwait(false);
+        await CreateContainerAsync(database.Database, _options.ListContainer, ["/tenantId", "/workspaceId"], ["/updated", "/id"], null, cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.ListContainer, ["/name", "/id"], cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.ListContainer, ["/schemaVersion", "/id"], cancellationToken).ConfigureAwait(false);
         await AddCompositeAsync(database.Database, _options.ListContainer, ["/created", "/id"], cancellationToken).ConfigureAwait(false);
@@ -486,7 +459,6 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     private static void AddMember(TransactionalBatch batch, BatchChange change)
     {
         var member = change.Member!;
-        member.StampKey();
         switch (change.Action)
         {
             case "delete":
@@ -510,7 +482,6 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     private static void AddWorkspace(TransactionalBatch batch, BatchChange change)
     {
         var workspace = change.Workspace!;
-        workspace.StampKey();
         if (change.Action == "create")
         {
             batch.CreateItem(workspace);
@@ -523,7 +494,6 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     private static void AddList(TransactionalBatch batch, BatchChange change)
     {
         var list = change.List!;
-        list.StampKey();
         if (change.Action == "create")
         {
             batch.CreateItem(list);
@@ -786,7 +756,7 @@ public sealed class CosmosDatabase : ITenantRepository, IMemberRepository, IWork
     {
         foreach (var character in id)
         {
-            if (character is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-'))
+            if (character is '"' or '\\' || char.IsControl(character))
             {
                 throw new ArgumentException("The id cannot be used in a query path.", nameof(id));
             }

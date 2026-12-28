@@ -46,6 +46,8 @@ public sealed class ContentService
     /// <summary>Creates a list. FR-22.</summary>
     /// <param name="caller">The caller.</param>
     /// <param name="workspaceId">The workspace id.</param>
+    /// <param name="id">The caller-supplied id, or null to generate one.</param>
+    /// <param name="idSpecified">Whether a non-null id was sent.</param>
     /// <param name="name">The raw name.</param>
     /// <param name="description">The raw description.</param>
     /// <param name="descriptionSpecified">Whether a description was sent.</param>
@@ -53,7 +55,7 @@ public sealed class ContentService
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="afterGate">A check that runs after access is allowed.</param>
     /// <returns>The list.</returns>
-    public async Task<OperationResult<ListView>> CreateListAsync(Caller caller, string workspaceId, string? name, string? description, bool descriptionSpecified, string? schemaJson, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
+    public async Task<OperationResult<ListView>> CreateListAsync(Caller caller, string workspaceId, string? id, bool idSpecified, string? name, string? description, bool descriptionSpecified, string? schemaJson, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
     {
         var gate = await GateAsync(caller, workspaceId, null, PlatformAction.CreateList, false, cancellationToken).ConfigureAwait(false);
         if (gate.Error is not null)
@@ -92,15 +94,25 @@ public sealed class ContentService
             return OperationResult<ListView>.Fail(PlatformError.BadRequest(schemaError));
         }
 
-        if (await _lists.NameExistsAsync(caller.Tenant.Id, workspaceId, listName, null, cancellationToken).ConfigureAwait(false))
+        var listId = PlatformSupport.NewId();
+        if (idSpecified)
         {
-            return OperationResult<ListView>.Fail(PlatformError.Conflict("name: already exists"));
+            if (!ResourceIdRules.IsValid(id))
+            {
+                return OperationResult<ListView>.Fail(PlatformError.BadRequest("id: invalid"));
+            }
+
+            listId = id!;
+            if (await _lists.GetAsync(caller.Tenant.Id, workspaceId, listId, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return OperationResult<ListView>.Fail(PlatformError.Conflict("id: already exists"));
+            }
         }
 
         var now = _clock.UtcNow;
         var list = new ListDocument
         {
-            Id = PlatformSupport.NewId(),
+            Id = listId,
             TenantId = caller.Tenant.Id,
             WorkspaceId = workspaceId,
             Name = listName,
@@ -110,7 +122,7 @@ public sealed class ContentService
             Created = now,
             Updated = now,
         };
-        var duplicate = await Unique.CreateAsync(ct => _lists.CreateAsync(list, ct), "name: already exists", cancellationToken).ConfigureAwait(false);
+        var duplicate = await Unique.CreateAsync(ct => _lists.CreateAsync(list, ct), "id: already exists", cancellationToken).ConfigureAwait(false);
         if (duplicate is not null)
         {
             return OperationResult<ListView>.Fail(duplicate);
@@ -119,16 +131,17 @@ public sealed class ContentService
         return OperationResult<ListView>.Ok(ToView(list));
     }
 
-    /// <summary>Updates a list name or description. FR-40.</summary>
+    /// <summary>Updates a list name, description or schema. FR-40, FR-26.</summary>
     /// <param name="caller">The caller.</param>
     /// <param name="workspaceId">The workspace id.</param>
     /// <param name="listId">The list id.</param>
     /// <param name="name">The name field.</param>
     /// <param name="description">The description field.</param>
+    /// <param name="schemaJson">The schema JSON, or null when not given.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="afterGate">A check that runs after access is allowed.</param>
     /// <returns>The list.</returns>
-    public async Task<OperationResult<ListView>> UpdateListAsync(Caller caller, string workspaceId, string? listId, OptionalText name, OptionalText description, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
+    public async Task<OperationResult<ListView>> UpdateListAsync(Caller caller, string workspaceId, string? listId, OptionalText name, OptionalText description, string? schemaJson, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
     {
         var gate = await GateAsync(caller, workspaceId, listId, PlatformAction.UpdateList, false, cancellationToken).ConfigureAwait(false);
         if (gate.Error is not null)
@@ -159,33 +172,40 @@ public sealed class ContentService
             return OperationResult<ListView>.Fail(PlatformError.BadRequest(descriptionError));
         }
 
-        if (!NameRules.SameName(nextName, list.Name)
-            && await _lists.NameExistsAsync(caller.Tenant.Id, workspaceId, nextName, list.Id, cancellationToken).ConfigureAwait(false))
+        var schemaSpecified = !string.IsNullOrWhiteSpace(schemaJson);
+        if (schemaSpecified && !_schemas.TryValidateSchema(schemaJson!, out var schemaError))
         {
-            return OperationResult<ListView>.Fail(PlatformError.Conflict("name: already exists"));
+            return OperationResult<ListView>.Fail(PlatformError.BadRequest(schemaError));
         }
 
-        if (nextName != list.Name || nextDescription != list.Description)
+        if (nextName != list.Name || nextDescription != list.Description || schemaSpecified)
         {
-            try
-            {
-                list = await DocumentUpdates.UpdateAsync(
-                    ct => DocumentUpdates.LiveAsync(token => _lists.GetAsync(caller.Tenant.Id, workspaceId, listId, token), list => list.DeletedAt, ct),
-                    (current, ct) => _lists.ReplaceAsync(current, ct),
-                    current =>
+            list = await DocumentUpdates.UpdateAsync(
+                ct => DocumentUpdates.LiveAsync(token => _lists.GetAsync(caller.Tenant.Id, workspaceId, listId, token), current => current.DeletedAt, ct),
+                (current, ct) => _lists.ReplaceAsync(current, ct),
+                current =>
+                {
+                    current.Name = nextName;
+                    current.Description = nextDescription;
+                    if (schemaSpecified)
                     {
-                        current.Name = nextName;
-                        current.Description = nextDescription;
-                        current.Updated = _clock.UtcNow;
-                    },
-                    _options.ConcurrencyRetries,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (DuplicateValueException)
+                        current.Schema = schemaJson!;
+                        current.SchemaVersion += 1;
+                    }
+
+                    current.Updated = _clock.UtcNow;
+                },
+                _options.ConcurrencyRetries,
+                cancellationToken).ConfigureAwait(false);
+            if (nextName != gate.Value!.Name || nextDescription != gate.Value.Description)
             {
-                return OperationResult<ListView>.Fail(PlatformError.Conflict("name: already exists"));
+                Record(caller.Member.Id, AuditActions.ListUpdated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspaceId), ("listId", list.Id));
             }
-            Record(caller.Member.Id, AuditActions.ListUpdated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspaceId), ("listId", list.Id));
+
+            if (schemaSpecified)
+            {
+                Record(caller.Member.Id, AuditActions.SchemaUpdated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspaceId), ("listId", list.Id));
+            }
         }
 
         return OperationResult<ListView>.Ok(ToView(list));
@@ -296,80 +316,32 @@ public sealed class ContentService
             window.Value.RowStart));
     }
 
-    /// <summary>Reads a schema. FR-25.</summary>
+    /// <summary>Reads one list with its current schema. FR-25.</summary>
     /// <param name="caller">The caller.</param>
     /// <param name="workspaceId">The workspace id.</param>
     /// <param name="listId">The list id.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="afterGate">A check that runs after access is allowed.</param>
-    /// <returns>The schema.</returns>
-    public async Task<OperationResult<SchemaView>> GetSchemaAsync(Caller caller, string workspaceId, string? listId, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
+    /// <returns>The list.</returns>
+    public async Task<OperationResult<ListDetail>> GetListAsync(Caller caller, string workspaceId, string? listId, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
     {
-        var gate = await GateAsync(caller, workspaceId, listId, PlatformAction.GetSchema, false, cancellationToken).ConfigureAwait(false);
+        var gate = await GateAsync(caller, workspaceId, listId, PlatformAction.GetList, false, cancellationToken).ConfigureAwait(false);
         if (gate.Error is not null)
         {
-            return OperationResult<SchemaView>.Fail(gate.Error);
+            return OperationResult<ListDetail>.Fail(gate.Error);
         }
 
         if (PlatformSupport.AfterGate(afterGate) is { } blocked)
         {
-            return OperationResult<SchemaView>.Fail(blocked);
-        }
-
-        using var document = JsonDocument.Parse(gate.Value!.Schema);
-        return OperationResult<SchemaView>.Ok(new SchemaView(document.RootElement.Clone(), gate.Value.SchemaVersion));
-    }
-
-    /// <summary>Replaces a schema and increments the version. FR-26.</summary>
-    /// <param name="caller">The caller.</param>
-    /// <param name="workspaceId">The workspace id.</param>
-    /// <param name="listId">The list id.</param>
-    /// <param name="schemaJson">The schema JSON.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="afterGate">A check that runs after access is allowed.</param>
-    /// <returns>The new version.</returns>
-    public async Task<OperationResult<SchemaView>> UpdateSchemaAsync(Caller caller, string workspaceId, string? listId, string? schemaJson, CancellationToken cancellationToken, Func<PlatformError?>? afterGate = null)
-    {
-        var gate = await GateAsync(caller, workspaceId, listId, PlatformAction.UpdateSchema, false, cancellationToken).ConfigureAwait(false);
-        if (gate.Error is not null)
-        {
-            return OperationResult<SchemaView>.Fail(gate.Error);
-        }
-
-        if (PlatformSupport.AfterGate(afterGate) is { } blocked)
-        {
-            return OperationResult<SchemaView>.Fail(blocked);
+            return OperationResult<ListDetail>.Fail(blocked);
         }
 
         if (listId is null)
         {
-            return OperationResult<SchemaView>.Fail(PlatformError.BadRequest("listId: required"));
+            return OperationResult<ListDetail>.Fail(PlatformError.BadRequest("listId: required"));
         }
 
-        if (string.IsNullOrWhiteSpace(schemaJson))
-        {
-            return OperationResult<SchemaView>.Fail(PlatformError.BadRequest("schema: required"));
-        }
-
-        if (!_schemas.TryValidateSchema(schemaJson, out var schemaError))
-        {
-            return OperationResult<SchemaView>.Fail(PlatformError.BadRequest(schemaError));
-        }
-
-        var list = await DocumentUpdates.UpdateAsync(
-            ct => DocumentUpdates.LiveAsync(token => _lists.GetAsync(caller.Tenant.Id, workspaceId, listId, token), list => list.DeletedAt, ct),
-            (current, ct) => _lists.ReplaceAsync(current, ct),
-            current =>
-            {
-                current.Schema = schemaJson;
-                current.SchemaVersion += 1;
-                current.Updated = _clock.UtcNow;
-            },
-            _options.ConcurrencyRetries,
-            cancellationToken).ConfigureAwait(false);
-        Record(caller.Member.Id, AuditActions.SchemaUpdated, ("tenantId", caller.Tenant.Id), ("workspaceId", workspaceId), ("listId", listId));
-        using var document = JsonDocument.Parse(schemaJson);
-        return OperationResult<SchemaView>.Ok(new SchemaView(document.RootElement.Clone(), list.SchemaVersion));
+        return OperationResult<ListDetail>.Ok(ToListed(gate.Value!));
     }
 
     /// <summary>Queries items. FR-29.</summary>

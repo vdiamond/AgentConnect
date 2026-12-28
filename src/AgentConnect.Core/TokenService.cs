@@ -53,7 +53,8 @@ public sealed class TokenService
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(memberId);
         var secret = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var token = tenantId + "." + memberId + "." + secret;
+        // Tenant ids and Member ids (lower-case emails) may contain '.'. Each id is base64url so the three parts stay unambiguous.
+        var token = Base64Url(Encoding.UTF8.GetBytes(tenantId)) + "." + Base64Url(Encoding.UTF8.GetBytes(memberId)) + "." + secret;
         return new IssuedToken(token, Hash(secret), Encrypt(token));
     }
 
@@ -81,8 +82,13 @@ public sealed class TokenService
             return false;
         }
 
-        tenantId = parts[0];
-        memberId = parts[1];
+        if (!TryDecodeId(parts[0], out tenantId) || !TryDecodeId(parts[1], out memberId))
+        {
+            tenantId = "";
+            memberId = "";
+            return false;
+        }
+
         secret = parts[2];
         return true;
     }
@@ -177,6 +183,33 @@ public sealed class TokenService
     private static string Base64Url(byte[] bytes)
     {
         return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    private static bool TryDecodeId(string encoded, out string id)
+    {
+        id = "";
+        var padded = encoded.Replace('-', '+').Replace('_', '/');
+        var remainder = padded.Length % 4;
+        if (remainder == 1)
+        {
+            return false;
+        }
+
+        if (remainder > 0)
+        {
+            padded += new string('=', 4 - remainder);
+        }
+
+        try
+        {
+            id = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        return id.Length > 0;
     }
 
     #endregion

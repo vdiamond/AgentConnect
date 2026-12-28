@@ -4,7 +4,7 @@ Development happens only through Victor and Cursor agents.
 
 ## What this repo is
 
-AgentConnect is a multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. The code on `main` implements AgentConnect specification v12.
+AgentConnect is a multi-tenant workspace for agents and people. Agents use the MCP server. People and other systems use the REST API. Both hosts call the same C# libraries. Data is stored in Cosmos DB. The code implements AgentConnect specification v13. The MCP server exposes 18 tools. The REST API exposes 33 endpoints.
 
 ## Build, run, and test
 
@@ -15,7 +15,7 @@ dotnet build AgentConnect.slnx
 dotnet test AgentConnect.slnx
 ```
 
-Both commands were run with SDK 10.0.404. The build succeeded with 0 warnings. The test run passed 70 tests and skipped 7. The skipped tests are the `cosmos-emulator` collection. They run only when both `AGENTCONNECT_COSMOS_ENDPOINT` and `AGENTCONNECT_COSMOS_KEY` are set, and they skip otherwise. Those variables were unset here, so the seven tests skipped. The other tests do not call Azure. They use the in-memory store and a fake email sender.
+Both commands were run with SDK 10.0.404. The Debug and Release builds succeeded with 0 warnings. The test run passed 90 tests and skipped 8. Seven skipped tests are the `cosmos-emulator` collection. They run only when both `AGENTCONNECT_COSMOS_ENDPOINT` and `AGENTCONNECT_COSMOS_KEY` are set, and they skip otherwise. Those variables were unset here, so the seven tests skipped. The eighth skipped test is T-108, the deploy smoke check, which stays skipped unless `AGENTCONNECT_T108=1`. The other tests do not call Azure. They use the in-memory store and a fake email sender.
 
 This repository has no CI workflow.
 
@@ -75,7 +75,7 @@ Top level: `src/`, `tests/`, `external/`, `docs/`, `AgentConnect.slnx`, `global.
 - `src/AgentConnect.Mcp` — MCP Streamable HTTP server, stateless, at `/mcp`
 - `src/AgentConnect.DeletionJob` — one run of background deletion
 - `external/EasyJsonSchema` — git submodule
-- `tests/AgentConnect.Tests` — xUnit unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-108`)
+- `tests/AgentConnect.Tests` — xUnit unit and integration tests. Each spec case is marked with a `T` trait (`T-1` … `T-118`)
 - `docs/deploy/containers.md` — container image notes for the three hosts
 - `docs/deploy/t108-path-smoke.md` — T-108 deploy smoke check for the release and deploy owner
 
@@ -85,7 +85,7 @@ Top level: `src/`, `tests/`, `external/`, `docs/`, `AgentConnect.slnx`, `global.
 
 - Repository: https://github.com/vdiamond/EasyJsonSchema
 - How it is referenced: git submodule at `external/EasyJsonSchema` (`.gitmodules`), not a sibling-folder clone and not a NuGet package.
-- Pinned commit: `91235520bd06f2ce67d14b84dd99af9df686eaa8` (EasyJsonSchema specification v23).
+- Pinned commit: `602b1a3bb4cfcc24d86c37cf6b222f64be3f938a` (EasyJsonSchema specification v24).
 - Project reference: `src/AgentConnect.Core/AgentConnect.Core.csproj` references `external/EasyJsonSchema/src/EasyJsonSchema/EasyJsonSchema.csproj`. Every other project in `AgentConnect.slnx` depends on Core, so the submodule is required for the whole solution, including the tests.
 - Expected layout: the submodule is inside this repository.
 

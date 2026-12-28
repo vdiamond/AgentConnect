@@ -109,7 +109,7 @@ public sealed class StorageConflictException : Exception
 }
 
 /// <summary>
-/// A unique email or name is already stored. The create or rename lost the race.
+/// A unique email or caller-supplied id is already stored. The create lost the race.
 /// </summary>
 public sealed class DuplicateValueException : Exception
 {
@@ -194,7 +194,7 @@ public interface IMemberRepository
     /// <returns>The member, or null.</returns>
     Task<MemberDocument?> GetAsync(string tenantId, string memberId, CancellationToken cancellationToken);
 
-    /// <summary>Finds a member by email, compared case-insensitively.</summary>
+    /// <summary>Finds a member by email with one point read on the lower-case id. FR-5, FR-46.</summary>
     /// <param name="tenantId">The tenant id.</param>
     /// <param name="email">The trimmed email.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -284,14 +284,6 @@ public interface IWorkspaceRepository
     /// <returns>The page.</returns>
     Task<ResultPage<WorkspaceDocument>> ListVisibleAsync(string tenantId, IReadOnlyCollection<string>? visibleIds, int pageSize, string? cursor, CancellationToken cancellationToken);
 
-    /// <summary>Returns true when another live workspace in the tenant has this name.</summary>
-    /// <param name="tenantId">The tenant id.</param>
-    /// <param name="name">The trimmed name.</param>
-    /// <param name="exceptId">A workspace id to ignore, or null.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True when the name is taken.</returns>
-    Task<bool> NameExistsAsync(string tenantId, string name, string? exceptId, CancellationToken cancellationToken);
-
     /// <summary>Runs an FR-55 workspace query inside the tenant partition.</summary>
     /// <param name="query">The query.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -340,15 +332,6 @@ public interface IListRepository
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The page.</returns>
     Task<ResultPage<ListDocument>> ListAsync(string tenantId, string workspaceId, int pageSize, string? cursor, CancellationToken cancellationToken);
-
-    /// <summary>Returns true when another live list in the workspace has this name.</summary>
-    /// <param name="tenantId">The tenant id.</param>
-    /// <param name="workspaceId">The workspace id.</param>
-    /// <param name="name">The trimmed name.</param>
-    /// <param name="exceptId">A list id to ignore, or null.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True when the name is taken.</returns>
-    Task<bool> NameExistsAsync(string tenantId, string workspaceId, string name, string? exceptId, CancellationToken cancellationToken);
 
     /// <summary>Runs an FR-55 list query inside one workspace partition.</summary>
     /// <param name="query">The query.</param>
